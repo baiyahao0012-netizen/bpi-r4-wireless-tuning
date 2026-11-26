@@ -166,7 +166,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
   if(d.phase==='reset'){ $('log').innerHTML=''; st.textContent='新一轮（模型已重置）'; }
   else if(d.phase==='start'){
     const card=document.createElement('div');card.className='q';card.dataset.t=d.t;card.dataset.idx=d.idx;
-    card.innerHTML=`<div class="meta"><span class="tag">#${d.qid}</span><span class="tag">t=${d.t}s</span>
+    card.innerHTML=`<div class="meta"><span class="tag">#${d.qid}</span><span class="tag">t=${d.t}s</span><span class="tag" id="sta${d.qid}">STA-TTFT –</span>
       <span class="tag">frame ${d.idx}</span>${d.miss?'<span class="tag" style="color:#e05c5c">frame miss</span>':''}</div>
       <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>
       <div class="sparkwrap"><div class="sparklab">等待首块…</div><canvas class="spark" id="s${d.qid}" width="720" height="34"></canvas></div>`;
@@ -180,18 +180,14 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     const card=$('a'+d.qid)&&$('a'+d.qid).parentElement;
     if(card){const m=card.querySelector('.meta');const ds=card.dataset;
       m.innerHTML=`<span class="tag">#${d.qid}</span><span class="tag">t=${ds.t}s</span><span class="tag">frame ${ds.idx}</span>`+
-        `<span class="tag">STA-TTFT <b>${fmt(d.sta_ttft_ms)}</b>ms</span><span class="tag">model TTFT ${fmt(d.ttft_ms)}ms</span><span class="tag">model ${fmt(d.model_ms)}ms</span>`+
+        `<span class="tag" id="sta${d.qid}">STA-TTFT <b>${fmt(d.sta_ttft_ms)}</b>ms</span><span class="tag">model TTFT ${fmt(d.ttft_ms)}ms</span><span class="tag">model ${fmt(d.model_ms)}ms</span>`+
         `<span class="tag">prompt ${fmt(d.prompt_eval_ms)}ms/${fmt(d.prompt_eval_count)}tok</span>`+
         `<span class="tag">gen ${fmt(d.eval_ms)}ms/${fmt(d.eval_count)}tok</span>`+
         `<span class="tag">ITL≈${(d.eval_ms&&d.eval_count>1)?((d.eval_ms/(d.eval_count-1)).toFixed(1)):'-'}ms</span>`+
         (d.hit_cap?'<span class="tag" style="color:#e8a04c">截断</span>':'');}
     const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
-  else if(d.phase==='sta'){const card=$('a'+d.qid)&&$('a'+d.qid).parentElement;
-    if(card){const m=card.querySelector('.meta');const ds=card.dataset;
-      m.innerHTML=`<span class="tag">#${d.qid}</span><span class="tag">t=${ds.t}s</span>`+
-        `<span class="tag">frame ${ds.idx}</span>`+
-        `<span class="tag" style="color:#8fd694">STA-TTFT <b>${d.sta_ttft_ms}</b>ms</span>`+
-        (card.dataset.model?`<span class="tag">model ${card.dataset.model}ms</span>`:'');}}
+  else if(d.phase==='sta'){const sp=document.getElementById('sta'+d.qid);
+    if(sp)sp.innerHTML=`STA-TTFT <b>${d.sta_ttft_ms}</b>ms`;}
   else if(d.phase==='stats'){
     fpsnow.textContent=(d.fps||0)+' fps';
     ttftnow.textContent=(d.ttft_p50!==null&&d.ttft_p50!==undefined)?d.ttft_p50+' ms':'–';
