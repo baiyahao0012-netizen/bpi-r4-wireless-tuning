@@ -21,6 +21,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fast_tx import PcapTx
 from reliable import ReliableBuffer
+from l2_ai_sched import Scheduler, Item
+
+
+class QItem(Item):
+    def __init__(self, *args, frame=None, key=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.frame = frame
+        self.key = key
+
 from pcap_rx import PcapRx
 from video_proto import FRAME_MAX, ack, answer, mac, parse, question
 
@@ -88,7 +97,7 @@ canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:
     <button id="btn">开始测试</button>
     <span id="st" class="chip">空闲</span>
     <label class="chk"><input type="checkbox" id="loss"> 模拟丢包 30%</label>
-    <span class="group">调度<select id="smode"><option value="off">关</option><option value="fifo">fifo</option><option value="ai-first">ai-first</option><option value="quota">quota</option></select></span>
+    <span class="group">调度<select id="smode"><option value="off">关</option><option value="fifo">fifo</option><option value="ai-first">ai-first</option><option value="quota">quota</option><option value="both">both</option></select></span>
     <span class="group">背景流<input id="sbulk" type="number" value="20"><span>Mbps</span></span>
     <button id="sapply" class="ghost">应用</button>
   </div>
@@ -195,7 +204,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     met.textContent=`STA-TTFT ${d.sta_p50!==null&&d.sta_p50!==undefined?d.sta_p50:'-'}ms · 发 ${d.ans_sent||0} · 丢 ${d.ans_dropped||0} · 重传 ${d.ans_retx||0} · 确认 ${d.ans_acked||0} · 过期 ${d.ans_failed||0} · 补救 ${d.recovery||0}%`;
     met2.innerHTML=[['发送',d.ans_sent],['丢失',d.ans_dropped],['重传',d.ans_retx],['确认',d.ans_acked],
       ['过期',d.ans_failed],['补救',(d.recovery||0)+'%'],['调度',d.sched_mode||'off'],['深度',d.sched_depth||0],
-      ['越队',d.ai_jump||0],['驱逐',d.evicted||0],['ai/bulk',(d.sent_ai||0)+'/'+(d.sent_bulk||0)]]
+      ['越队',d.ai_jump||0],['驱逐',d.evicted||0],['拒绝',d.rejected||0],['FCFS逆序',d.fcfs_inv||0],['ai/bulk',(d.sent_ai||0)+'/'+(d.sent_bulk||0)]]
       .map(([k,v])=>`<span class="m">${k} <b>${v}</b></span>`).join('');
     drawLine(cvF,cxF,d.fps_hist||[],'#38a169','rgba(56,161,105,.12)');
     drawLine(cvT,cxT,d.ttft_hist||[],'#e8a04c','rgba(232,160,76,.12)');
@@ -238,16 +247,14 @@ class State:
         self.sched_rate = a.sched_rate_mbps
         self.bulk_mbps = a.bulk_mbps
         self.sched_cap = a.sched_capacity
-        self.ai_q = collections.deque()
-        self.bulk_q = collections.deque()
-        self.q_keys = set()
-        self.qseq = 0
-        self.q_lock = threading.Lock()
+        self.min_per_flow = a.min_per_flow
+        self.sched = Scheduler("fifo", self.sched_cap, self.min_per_flow,
+                               lambda *args: None)
+        self.sched_lock = threading.RLock()
         self.bulk_on = False
-        self.bulk_tpl = self.dst + self.src + (0x88B7).to_bytes(2, "big") + b"\x00" * (1400 - 14)
         self.drain_on = False
-        self.sched_stats = {"depth": 0, "ai_jump": 0, "evicted": 0,
-                            "sent_ai": 0, "sent_bulk": 0}
+        self.bulk_tpl = self.dst + self.src + (0x88B7).to_bytes(2, "big") + b"\x00" * (1400 - 14)
+        self.stats.update({"sent_ai": 0, "sent_bulk": 0, "ans_rejected": 0})
         self.frames_1s = 0
         self.ttfts = []
         self.sta_ttfts = []
@@ -324,20 +331,20 @@ class State:
 
     def _tx_frame(self, key, frame):
         if self.sched_mode == "off":
-            self._wire_send(frame)
+            ok = self._wire_send(frame)
+            if not ok and key is not None:
+                self.rbuf.retry_now(key)
             return
-        with self.q_lock:
-            if key is not None and key in self.q_keys:
-                return
-            self.qseq += 1
+        it = QItem(flow=0, msg_id=(key[0] if key else 0), kind="ai",
+                   t0_ns=time.monotonic_ns(), nbytes=len(frame),
+                   frame=frame, key=key)
+        with self.sched_lock:
+            ok = self.sched.enqueue(it)
+        if not ok:
+            with self.lock:
+                self.stats["ans_rejected"] += 1
             if key is not None:
-                self.q_keys.add(key)
-            self.ai_q.append((self.qseq, key, frame))
-            if self.sched_mode == "quota" and len(self.ai_q) + len(self.bulk_q) > self.sched_cap:
-                if self.bulk_q:
-                    self.bulk_q.popleft()
-                    self.sched_stats["evicted"] += 1
-            self._sync_sched()
+                self.rbuf.retry_now(key)
 
     def _wire_send(self, frame):
         if random.random() < self.loss:
@@ -352,37 +359,21 @@ class State:
                 self.stats["send_fail"] += 1
             return False
 
-    def _sync_sched(self):
-        self.sched_stats["depth"] = len(self.ai_q) + len(self.bulk_q)
+    def sched_view(self):
+        with self.sched_lock:
+            st = self.sched.stats()
+            depth = self.sched.npackets
+            mode = self.sched_mode
         with self.lock:
-            self.stats["ai_jump"] = self.sched_stats["ai_jump"]
-            self.stats["evicted"] = self.sched_stats["evicted"]
-
-    def _pick_next(self):
-        with self.q_lock:
-            kind = None
-            item = None
-            if self.sched_mode in ("ai-first", "quota"):
-                if self.ai_q:
-                    kind, item = "ai", self.ai_q.popleft()
-                    if self.bulk_q:
-                        self.sched_stats["ai_jump"] += 1
-                elif self.bulk_q:
-                    kind, item = "bulk", self.bulk_q.popleft()
-            else:  # fifo
-                if self.ai_q and self.bulk_q:
-                    if self.ai_q[0][0] < self.bulk_q[0][0]:
-                        kind, item = "ai", self.ai_q.popleft()
-                    else:
-                        kind, item = "bulk", self.bulk_q.popleft()
-                elif self.ai_q:
-                    kind, item = "ai", self.ai_q.popleft()
-                elif self.bulk_q:
-                    kind, item = "bulk", self.bulk_q.popleft()
-            if kind == "ai" and item is not None:
-                self.q_keys.discard(item[1])
-            self._sync_sched()
-            return kind, item
+            sent_ai = self.stats["sent_ai"]
+            sent_bulk = self.stats["sent_bulk"]
+            rejected = self.stats["ans_rejected"]
+        return {"sched_mode": mode, "sched_rate": self.sched_rate,
+                "sched_bulk": self.bulk_mbps, "sched_depth": depth,
+                "ai_jump": st["ai_jump_frames"], "evicted": st["evictions"],
+                "rejected": st["rejections"] + rejected,
+                "fcfs_inv": st["fcfs_inversions"],
+                "sent_ai": sent_ai, "sent_bulk": sent_bulk}
 
     def drain_loop(self):
         rate = max(1.0, self.sched_rate) * 1e6 / 8.0
@@ -392,21 +383,30 @@ class State:
             now = time.monotonic()
             tokens = min(rate * 0.05, tokens + rate * (now - last))
             last = now
-            kind, item = self._pick_next()
+            with self.sched_lock:
+                item = self.sched.peek()
             if item is None:
                 time.sleep(0.003)
                 continue
-            frame = item[2]
-            if tokens < len(frame):
-                with self.q_lock:
-                    (self.ai_q if kind == "ai" else self.bulk_q).appendleft(item)
+            if tokens < item.nbytes:
                 time.sleep(0.002)
                 continue
-            tokens -= len(frame)
-            ok = self._wire_send(frame)
-            self.sched_stats["sent_" + kind] += 1
-            if kind == "ai" and not ok and item[1] is not None:
-                self.rbuf.retry_now(item[1])
+            with self.sched_lock:
+                item = self.sched.pop()
+                if item is not None:
+                    self.sched.note_served(item)
+            if item is None:
+                continue
+            tokens -= item.nbytes
+            ok = self._wire_send(item.frame)
+            if item.kind == "ai":
+                with self.lock:
+                    self.stats["sent_ai"] += 1
+                if not ok and getattr(item, "key", None) is not None:
+                    self.rbuf.retry_now(item.key)
+            else:
+                with self.lock:
+                    self.stats["sent_bulk"] += 1
 
     def bulk_loop(self):
         size = 1400
@@ -415,42 +415,38 @@ class State:
                 time.sleep(0.05)
                 continue
             per_tick = max(1, int((self.bulk_mbps * 1e6 / 8.0) / size / 100))
-            tpl = self.bulk_tpl
             for _ in range(per_tick):
-                with self.q_lock:
-                    if len(self.bulk_q) >= self.sched_cap:
-                        self.bulk_q.popleft()
-                        self.sched_stats["evicted"] += 1
-                    self.qseq += 1
-                    self.bulk_q.append((self.qseq, None, tpl))
-                self._sync_sched()
+                it = QItem(flow=1, msg_id=0, kind="bulk",
+                           t0_ns=time.monotonic_ns(), nbytes=size,
+                           frame=self.bulk_tpl)
+                with self.sched_lock:
+                    self.sched.enqueue(it)
             time.sleep(0.01)
 
     def set_sched(self, mode, rate=None, bulk=None):
-        with self.q_lock:
+        with self.sched_lock:
             self.sched_mode = mode
             if rate is not None:
                 self.sched_rate = rate
             if bulk is not None:
                 self.bulk_mbps = bulk
+            if mode != "off":
+                self.sched.mode = mode
             self.bulk_on = (self.bulk_mbps or 0) > 0
-            if not self.bulk_on:
-                self.bulk_q.clear()
         if (mode != "off" or self.bulk_on) and not self.drain_on:
             self.drain_on = True
             threading.Thread(target=self.drain_loop, daemon=True).start()
-        self._sync_sched()
         return {"mode": self.sched_mode, "rate": self.sched_rate,
                 "bulk": self.bulk_mbps}
 
     def _sync_rbuf(self):
-        s = self.rbuf.stats
+        st = self.rbuf.stats
         with self.lock:
-            self.stats["ans_sent"] = s["sent"]
-            self.stats["ans_acked"] = s["acked"]
-            self.stats["ans_retx"] = s["retx"]
-            self.stats["ans_failed"] = s["expired"]
-            self.stats["ans_evicted"] = s["evicted"]
+            self.stats["ans_sent"] = st["sent"]
+            self.stats["ans_acked"] = st["acked"]
+            self.stats["ans_retx"] = st["retx"]
+            self.stats["ans_failed"] = st["expired"]
+            self.stats["ans_evicted"] = st["evicted"]
 
     def send_answer(self, qid, seq, flags, t2, text):
         self.rbuf.add(qid, seq, answer(self.dst, self.src, qid, seq, flags, t2, text))
@@ -472,6 +468,7 @@ class State:
             proc = self.run.get("proc")
             self.run["running"] = False
             self.run["last_msg"] = "已停止"
+            self.rbuf.clear()
         if proc is not None:
             try:
                 proc.terminate()
@@ -505,6 +502,13 @@ class State:
                       "send_fail": 0})
             self.outstanding.clear()
             self.rbuf.clear()
+            with self.sched_lock:
+                self.sched = Scheduler("fifo" if self.sched_mode == "off" else self.sched_mode,
+                                       self.sched_cap, self.min_per_flow, lambda *a: None)
+            with self.lock:
+                self.stats["sent_ai"] = 0
+                self.stats["sent_bulk"] = 0
+                self.stats["ans_rejected"] = 0
             self.lost_ids = set()
         self.push({"phase": "reset"})
 
@@ -926,13 +930,7 @@ def make_handler(st):
                                  "evicted": st.stats["ans_evicted"],
                                  "fps": st.fps_hist[-1] if st.fps_hist else 0,
                                  "fps_hist": list(st.fps_hist),
-                                 "sched_mode": st.sched_mode, "sched_rate": st.sched_rate,
-                                 "sched_bulk": st.bulk_mbps,
-                                 "sched_depth": st.sched_stats["depth"],
-                                 "ai_jump": st.sched_stats["ai_jump"],
-                                 "evicted": st.sched_stats["evicted"],
-                                 "sent_ai": st.sched_stats["sent_ai"],
-                                 "sent_bulk": st.sched_stats["sent_bulk"],
+                                 **st.sched_view(),
                                  "sta_hist": st.sta_ttfts[-20:],
                                  "sta_p50": (sorted(st.sta_ttfts)[len(st.sta_ttfts)//2] if st.sta_ttfts else None),
                                  "ttft_hist": st.ttfts[-20:],
@@ -971,6 +969,7 @@ def main():
     ap.add_argument("--buffer-depth", type=int, default=64)
     ap.add_argument("--sched-rate-mbps", type=float, default=50.0)
     ap.add_argument("--sched-capacity", type=int, default=500)
+    ap.add_argument("--min-per-flow", type=int, default=20)
     ap.add_argument("--bulk-mbps", type=float, default=0.0)
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--bind", default="127.0.0.1")
