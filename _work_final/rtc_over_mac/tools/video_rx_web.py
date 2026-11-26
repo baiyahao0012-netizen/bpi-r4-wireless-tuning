@@ -124,14 +124,14 @@ function drawLine(cv,cx,arr,color,fill){const d=fit(cv),W=cv.width,H=cv.height;c
   if(fill){cx.lineTo(X(arr.length-1),H);cx.lineTo(X(0),H);cx.closePath();cx.fillStyle=fill;cx.fill();cx.beginPath();
     arr.forEach((v,i)=>{i?cx.lineTo(X(i),Y(v)):cx.moveTo(X(i),Y(v));});}
   cx.strokeStyle=color;cx.lineWidth=2*d;cx.stroke();}
-function drawSpark(cv,arr){const d=fit(cv),cx=cv.getContext('2d'),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
+function drawSpark(cv,arr,meta){const d=fit(cv),cx=cv.getContext('2d'),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
   const lab0=cv.parentElement.querySelector('.sparklab');
-  if(!arr||!arr.length){if(lab0)lab0.textContent='单块输出（无块间隔）';return;}
+  if(!arr||!arr.length){if(lab0){let e2='';const ec0=meta&&meta.eval_count, em0=meta&&meta.eval_ms;if(ec0&&em0)e2=` · ${(ec0/(em0/1000)).toFixed(1)} tok/s`;lab0.textContent='单块输出（无块间隔）'+e2;}return;}
   const mx=Math.max(1,...arr),bw=Math.max(1,(W-4)/arr.length);
   for(let i=0;i<arr.length;i++){const h=(arr[i]/mx)*(H-4);cx.fillStyle=arr[i]>=200?'#e05c5c':(arr[i]>=80?'#e8a04c':(arr[i]>=40?'#4c9be8':'#38a169'));
     cx.fillRect(2+i*bw,H-2-h,Math.max(1,bw-1),h);}
   const lab=cv.parentElement.querySelector('.sparklab');
-  if(lab)lab.textContent=`块间隔 n=${arr.length} · 中位 ${median(arr).toFixed(1)}ms · 最大 ${mx.toFixed(1)}ms（同 2ms 内合并；绿<40 蓝<80 橙<200 红≥200）`;}
+  if(lab){let extra='';const ec=meta&&meta.eval_count, em=meta&&meta.eval_ms;if(ec&&em){const tps=(ec/(em/1000)).toFixed(1), mpt=(em/ec).toFixed(1);extra=` · ${tps} tok/s (${mpt} ms/token, 约 ${(ec/Math.max(1,arr.length)).toFixed(1)} tok/块)`;}lab.textContent=`块间隔 n=${arr.length} · 中位 ${median(arr).toFixed(1)}ms · 最大 ${mx.toFixed(1)}ms（16ms 为 Windows 流式刷新粒度）${extra}`;}}
 function median(a){const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;}
 function fmt(v){return v===undefined||v===null?'-':v;}
 const gaps={};
@@ -184,7 +184,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
         `<span class="tag">prompt ${fmt(d.prompt_eval_ms)}ms/${fmt(d.prompt_eval_count)}tok</span>`+
         `<span class="tag">gen ${fmt(d.eval_ms)}ms/${fmt(d.eval_count)}tok</span>`+
         (d.hit_cap?'<span class="tag" style="color:#e8a04c">截断</span>':'');}
-    const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[]);}
+    const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
   else if(d.phase==='stats'){
     fpsnow.textContent=(d.fps||0)+' fps';
     ttftnow.textContent=(d.ttft_p50!==null&&d.ttft_p50!==undefined)?d.ttft_p50+' ms':'–';

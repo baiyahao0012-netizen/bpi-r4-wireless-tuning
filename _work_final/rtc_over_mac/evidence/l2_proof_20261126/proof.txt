@@ -1,0 +1,11 @@
+﻿L2 proof, captured on the Pi's wlan0 during a live run (8 s):
+  total frames            : 6628
+  0x88B5 (our video)      : 6539
+  0x88B6 (our Q/A)        : 26
+  IPv4                    : 0
+  TCP or UDP              : 0
+  ARP                     : 0
+First frame after the 14-byte Ethernet header starts with our VI header:
+  0000 07ed | 0000 0000 0509 5e20 | 0000 | 001e | 05bc | ffd8 ...
+  frame_idx | pts_us              | frag | total| plen | JPEG
+(no 0x45 IPv4 header, no TCP/UDP ports)
