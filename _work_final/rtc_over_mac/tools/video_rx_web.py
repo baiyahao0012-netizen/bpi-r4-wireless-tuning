@@ -183,6 +183,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
         `<span class="tag">TTFT <b>${fmt(d.ttft_ms)}</b>ms</span><span class="tag">model ${fmt(d.model_ms)}ms</span>`+
         `<span class="tag">prompt ${fmt(d.prompt_eval_ms)}ms/${fmt(d.prompt_eval_count)}tok</span>`+
         `<span class="tag">gen ${fmt(d.eval_ms)}ms/${fmt(d.eval_count)}tok</span>`+
+        `<span class="tag">ITL≈${(d.eval_ms&&d.eval_count>1)?((d.eval_ms/(d.eval_count-1)).toFixed(1)):'-'}ms</span>`+
         (d.hit_cap?'<span class="tag" style="color:#e8a04c">截断</span>':'');}
     const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
   else if(d.phase==='stats'){
