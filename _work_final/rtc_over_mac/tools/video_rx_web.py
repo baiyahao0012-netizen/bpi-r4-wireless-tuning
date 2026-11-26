@@ -97,8 +97,8 @@ canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:
     <button id="btn">开始测试</button>
     <span id="st" class="chip">空闲</span>
     <label class="chk"><input type="checkbox" id="loss"> 模拟丢包 30%</label>
-    <span class="group">调度<select id="smode"><option value="off">关</option><option value="fifo">fifo</option><option value="ai-first">ai-first</option><option value="quota">quota</option><option value="both">both</option></select></span>
-    <span class="group">背景流<input id="sbulk" type="number" value="20"><span>Mbps</span></span>
+    <span class="group">调度<select id="smode"><option value="both">调度(入队+优先)</option><option value="fifo">基线 FCFS</option><option value="off" selected>关闭(直发)</option><option value="ai-first">仅优先</option><option value="quota">仅准入</option></select></span>
+    <span class="group">背景流<input id="sbulk" type="number" value="0"><span>Mbps</span></span><span class="group">排水<input id="srate" type="number" value="10"><span>Mbps</span></span>
     <button id="sapply" class="ghost">应用</button>
   </div>
 </div>
@@ -169,7 +169,7 @@ btn.onclick=()=>{const running=btn.textContent.indexOf('停止')>=0;btn.disabled
   fetch(running?'/stop':'/start',{method:'POST'}).then(r=>r.json()).then(d=>{st.textContent=d.msg||'';btn.disabled=false;})
    .catch(e=>{st.textContent='失败 '+e;btn.disabled=false;});};
 loss.onchange=()=>{fetch('/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({loss:loss.checked?0.3:0})});};
-sapply.onclick=()=>{fetch('/sched',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:smode.value,rate:50,bulk:parseFloat(sbulk.value||'0')})});};
+sapply.onclick=()=>{fetch('/sched',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:smode.value,rate:parseFloat(srate.value||'10'),bulk:parseFloat(sbulk.value||'0')})});};
 const es=new EventSource('/events');
 es.onmessage=e=>{const d=JSON.parse(e.data);
   if(d.phase==='reset'){ $('log').innerHTML=''; st.textContent='新一轮（模型已重置）'; }
@@ -198,7 +198,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
   else if(d.phase==='sta'){const sp=document.getElementById('sta'+d.qid);
     if(sp)sp.innerHTML=`STA-TTFT <b>${d.sta_ttft_ms}</b>ms`;}
   else if(d.phase==='stats'){
-    fpsnow.textContent=(d.fps||0)+' fps';
+    const fh=(d.fps_hist||[]).slice(-5);const fav=fh.length?(fh.reduce((a,b)=>a+b,0)/fh.length):(d.fps||0);fpsnow.textContent=fav.toFixed(1)+' fps';
     ttftnow.textContent=(d.ttft_p50!==null&&d.ttft_p50!==undefined)?d.ttft_p50+' ms':'–';
     vbadge.textContent=`帧 ${d.frames} · 丢 ${d.lost} · fps ${d.fps||0}`;
     met.textContent=`STA-TTFT ${d.sta_p50!==null&&d.sta_p50!==undefined?d.sta_p50:'-'}ms · 发 ${d.ans_sent||0} · 丢 ${d.ans_dropped||0} · 重传 ${d.ans_retx||0} · 确认 ${d.ans_acked||0} · 过期 ${d.ans_failed||0} · 补救 ${d.recovery||0}%`;
