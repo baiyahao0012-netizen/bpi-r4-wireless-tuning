@@ -15,6 +15,7 @@ import struct
 ETH_VIDEO = 0x88B5
 ETH_ACK = 0x88B8
 MAGIC_K = b"K01"
+MAGIC_M = b"M01"
 ETH_QA = 0x88B6
 MAGIC_Q = b"Q01"
 MAGIC_A = b"A01"
@@ -23,6 +24,7 @@ VI = struct.Struct("!IQHHH")   # frame_idx, pts_us, frag_idx, frag_total, plen
 QH = struct.Struct("!IIQQH")   # qid, frame_idx, pts_us, t0_ns, tlen
 AH = struct.Struct("!IIBQH")   # qid, seq, flags, t2_ns, tlen
 ACKH = struct.Struct("!III")   # qid, cum_seq, bitmap
+MH = struct.Struct("!IQQ")     # qid, t0_ns, t3_ns
 
 ETH_HDR = 14
 FRAME_MAX = 1500
@@ -55,6 +57,11 @@ def ack(dst, src, qid, cum, bitmap):
     return dst + src + struct.pack("!H", ETH_ACK) + body
 
 
+def metric(dst, src, qid, t0_ns, t3_ns):
+    body = MAGIC_M + MH.pack(qid, t0_ns, t3_ns)
+    return dst + src + struct.pack("!H", ETH_QA) + body
+
+
 def parse(raw):
     """Return dict for QA frames or video fragments; None if not ours."""
     if len(raw) < ETH_HDR + 2:
@@ -79,6 +86,9 @@ def parse(raw):
             txt = body[3 + QH.size:3 + QH.size + tlen]
             return {"type": "question", "qid": qid, "frame_idx": idx,
                     "pts_us": pts, "t0_ns": t0, "text": txt.decode("utf-8", "replace")}
+        if body[:3] == MAGIC_M and len(body) >= 3 + MH.size:
+            qid, t0, t3 = MH.unpack(body[3:3 + MH.size])
+            return {"type": "metric", "qid": qid, "t0_ns": t0, "t3_ns": t3}
         if body[:3] == MAGIC_A and len(body) >= 3 + AH.size:
             qid, seq, flags, t2, tlen = AH.unpack(body[3:3 + AH.size])
             txt = body[3 + AH.size:3 + AH.size + tlen]

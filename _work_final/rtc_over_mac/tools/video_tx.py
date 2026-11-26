@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from video_proto import (ETH_QA, ETH_VIDEO, FRAME_MAX, VID_PAYLOAD, VI,
-                         ack, answer, mac, parse, question, video_frag)
+                         ack, answer, mac, metric, parse, question, video_frag)
 
 
 class Sender:
@@ -77,6 +77,7 @@ class Sender:
             return fh.read()
 
     def rx_loop(self):
+        report = None
         while not self.stop:
             try:
                 raw = self.sock.recv(65535)
@@ -94,11 +95,18 @@ class Sender:
                 if t0 is not None and (p["flags"] & 1) and "first" not in self.answers.get(qid, {}):
                     self.answers.setdefault(qid, {})["first"] = now
                     self.e2e_us.append((now - t0) / 1000.0)
+                    report = (qid, t0, now)
                 rec = self.answers.setdefault(qid, {})
                 rec["text"] = rec.get("text", "") + p["text"]
                 if p["flags"] & 2:
                     rec["done"] = now
             if p["flags"] & 1:
+                if report is not None:
+                    try:
+                        self.tx.send(metric(self.dst, self.src, report[0], report[1], report[2]))
+                    except OSError:
+                        pass
+                    report = None
                 self.log("first_answer", qid, "")
 
     def log(self, ev, qid, detail=""):
@@ -170,6 +178,23 @@ class Sender:
                 time.sleep(target - now)
             elif now - target > 0.2:
                 self.late += 1
+            # resolve the question bound to this frame BEFORE sending it
+            qidx = idx if idx in self.by_frame else None
+            if qidx is None and (loop_i * n + idx) == total:
+                # last frame: a question mapped one past the end belongs here
+                cand = idx + 1
+                if cand in self.by_frame and loop_i == self.a.loop - 1:
+                    qidx = cand
+            early = qidx is not None and qidx != idx
+            if early:
+                # send the tail question just before the last frame so it is
+                # not emitted only after the video has already stopped
+                t_q, text = self.by_frame[qidx]
+                self.qid += 1
+                qid = loop_i * 100000 + self.qid
+                self.send_question(qid, idx, pts_us, time.monotonic_ns(), text)
+                qidx = None
+
             data = self.jpeg(self.frames[k_in])
             nfrag = (len(data) + VID_PAYLOAD - 1) // VID_PAYLOAD
             if nfrag > 65535:
@@ -181,12 +206,6 @@ class Sender:
                 self.frags_sent += 1
             self.frames_sent += 1
             sent += 1
-            qidx = idx if idx in self.by_frame else None
-            if qidx is None and (loop_i * n + idx) == total:
-                # last frame: allow a question mapped one past the end
-                cand = idx + 1
-                if cand in self.by_frame and loop_i == self.a.loop - 1:
-                    qidx = cand
             if qidx is not None:
                 t_q, text = self.by_frame[qidx]
                 self.qid += 1

@@ -180,17 +180,23 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     const card=$('a'+d.qid)&&$('a'+d.qid).parentElement;
     if(card){const m=card.querySelector('.meta');const ds=card.dataset;
       m.innerHTML=`<span class="tag">#${d.qid}</span><span class="tag">t=${ds.t}s</span><span class="tag">frame ${ds.idx}</span>`+
-        `<span class="tag">TTFT <b>${fmt(d.ttft_ms)}</b>ms</span><span class="tag">model ${fmt(d.model_ms)}ms</span>`+
+        `<span class="tag">STA-TTFT <b>${fmt(d.sta_ttft_ms)}</b>ms</span><span class="tag">model TTFT ${fmt(d.ttft_ms)}ms</span><span class="tag">model ${fmt(d.model_ms)}ms</span>`+
         `<span class="tag">prompt ${fmt(d.prompt_eval_ms)}ms/${fmt(d.prompt_eval_count)}tok</span>`+
         `<span class="tag">gen ${fmt(d.eval_ms)}ms/${fmt(d.eval_count)}tok</span>`+
         `<span class="tag">ITL≈${(d.eval_ms&&d.eval_count>1)?((d.eval_ms/(d.eval_count-1)).toFixed(1)):'-'}ms</span>`+
         (d.hit_cap?'<span class="tag" style="color:#e8a04c">截断</span>':'');}
     const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
+  else if(d.phase==='sta'){const card=$('a'+d.qid)&&$('a'+d.qid).parentElement;
+    if(card){const m=card.querySelector('.meta');const ds=card.dataset;
+      m.innerHTML=`<span class="tag">#${d.qid}</span><span class="tag">t=${ds.t}s</span>`+
+        `<span class="tag">frame ${ds.idx}</span>`+
+        `<span class="tag" style="color:#8fd694">STA-TTFT <b>${d.sta_ttft_ms}</b>ms</span>`+
+        (card.dataset.model?`<span class="tag">model ${card.dataset.model}ms</span>`:'');}}
   else if(d.phase==='stats'){
     fpsnow.textContent=(d.fps||0)+' fps';
     ttftnow.textContent=(d.ttft_p50!==null&&d.ttft_p50!==undefined)?d.ttft_p50+' ms':'–';
     vbadge.textContent=`帧 ${d.frames} · 丢 ${d.lost} · fps ${d.fps||0}`;
-    met.textContent=`发 ${d.ans_sent||0} · 丢 ${d.ans_dropped||0} · 重传 ${d.ans_retx||0} · 确认 ${d.ans_acked||0} · 过期 ${d.ans_failed||0} · 补救 ${d.recovery||0}%`;
+    met.textContent=`STA-TTFT ${d.sta_p50!==null&&d.sta_p50!==undefined?d.sta_p50:'-'}ms · 发 ${d.ans_sent||0} · 丢 ${d.ans_dropped||0} · 重传 ${d.ans_retx||0} · 确认 ${d.ans_acked||0} · 过期 ${d.ans_failed||0} · 补救 ${d.recovery||0}%`;
     met2.innerHTML=[['发送',d.ans_sent],['丢失',d.ans_dropped],['重传',d.ans_retx],['确认',d.ans_acked],
       ['过期',d.ans_failed],['补救',(d.recovery||0)+'%'],['调度',d.sched_mode||'off'],['深度',d.sched_depth||0],
       ['越队',d.ai_jump||0],['驱逐',d.evicted||0],['ai/bulk',(d.sent_ai||0)+'/'+(d.sent_bulk||0)]]
@@ -247,6 +253,8 @@ class State:
                             "sent_ai": 0, "sent_bulk": 0}
         self.frames_1s = 0
         self.ttfts = []
+        self.sta_ttfts = []
+        self.sta_map = {}
         self.outstanding = {}
         self.rbuf = ReliableBuffer(
             depth=a.buffer_depth, rto_ms=a.answer_timeout_ms,
@@ -273,6 +281,17 @@ class State:
     def handle(self, raw):
         p = parse(raw)
         if not p:
+            return
+        if p["type"] == "metric":
+            ms = round((p["t3_ns"] - p["t0_ns"]) / 1e6, 1)
+            with self.lock:
+                self.sta_ttfts.append(ms)
+                self.sta_map[p["qid"]] = ms
+            if self.ledger:
+                self.ledger.write(json.dumps({"event": "sta", "run_tag": self.run.get("tag"),
+                    "qid": p["qid"], "sta_ttft_ms": ms,
+                    "t0_ns": p["t0_ns"], "t3_ns": p["t3_ns"]}, ensure_ascii=False) + "\n")
+            self.push({"phase": "sta", "qid": p["qid"], "sta_ttft_ms": ms})
             return
         if p["type"] == "ack":
             self.rbuf.on_ack(p["qid"], p["cum"], p["bitmap"])
@@ -722,6 +741,7 @@ def ollama_stream(st, p, idx_used, fr, miss, b64):
     gaps = [round(bursts[i] - bursts[i - 1], 1) for i in range(1, len(bursts))][:200]
     st.push({"phase": "final", "qid": qid, "answer": full, "empty": empty,
              "gaps_ms": gaps, "hit_cap": hit_cap, "retried": retried,
+             "sta_ttft_ms": st.sta_map.get(qid),
              "retry_model": (a.retry_model if retried else None),
              "model_ms": model_ms,
              "thinking_chars": len(think_txt),
@@ -916,6 +936,8 @@ def make_handler(st):
                                  "evicted": st.sched_stats["evicted"],
                                  "sent_ai": st.sched_stats["sent_ai"],
                                  "sent_bulk": st.sched_stats["sent_bulk"],
+                                 "sta_hist": st.sta_ttfts[-20:],
+                                 "sta_p50": (sorted(st.sta_ttfts)[len(st.sta_ttfts)//2] if st.sta_ttfts else None),
                                  "ttft_hist": st.ttfts[-20:],
                                  "ttft_p50": (sorted(st.ttfts)[len(st.ttfts)//2] if st.ttfts else None),
                                  "recovery": (round(100.0 * st.rbuf.stats["acked"] /
