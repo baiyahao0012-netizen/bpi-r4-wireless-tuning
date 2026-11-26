@@ -97,9 +97,9 @@ canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:
     <button id="btn">开始测试</button>
     <span id="st" class="chip">空闲</span>
     <label class="chk"><input type="checkbox" id="loss"> 模拟丢包 30%</label>
-    <span class="group">调度<select id="smode"><option value="both">调度(入队+优先)</option><option value="fifo">基线 FCFS</option><option value="off" selected>关闭(直发)</option><option value="ai-first">仅优先</option><option value="quota">仅准入</option></select></span>
+    <span class="group">调度<select id="smode"><option value="fifo" selected>基线 FCFS</option><option value="quota">仅准入 quota</option><option value="ai-first">仅优先 ai-first</option><option value="both">两个都开 both</option></select></span>
     <span class="group">背景流<input id="sbulk" type="number" value="0"><span>Mbps</span></span><span class="group">排水<input id="srate" type="number" value="10"><span>Mbps</span></span>
-    <button id="sapply" class="ghost">应用</button>
+    <button id="sapply" class="ghost">应用</button><button id="matrix" class="ghost">对比跑 4×20s</button>
   </div>
 </div>
 <div id="main">
@@ -110,7 +110,7 @@ canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:
       <canvas id="fps" width="900" height="64"></canvas>
       <div class="chart-head"><h3>首块时延 TTFT</h3><span id="ttftnow">–</span></div>
       <canvas id="ttft" width="900" height="54"></canvas>
-      <div class="metrics" id="met2"></div>
+      <div class="metrics" id="met2"></div><div id="matrixout" class="sparklab" style="margin-top:4px"></div>
     </div>
   </section>
   <section id="right">
@@ -169,6 +169,7 @@ btn.onclick=()=>{const running=btn.textContent.indexOf('停止')>=0;btn.disabled
   fetch(running?'/stop':'/start',{method:'POST'}).then(r=>r.json()).then(d=>{st.textContent=d.msg||'';btn.disabled=false;})
    .catch(e=>{st.textContent='失败 '+e;btn.disabled=false;});};
 loss.onchange=()=>{fetch('/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({loss:loss.checked?0.3:0})});};
+document.getElementById('matrix').onclick=()=>{fetch('/sched',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:smode.value,rate:parseFloat(srate.value||'10'),bulk:parseFloat(sbulk.value||'0')})}).then(()=>fetch('/matrix',{method:'POST'}));};
 sapply.onclick=()=>{fetch('/sched',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:smode.value,rate:parseFloat(srate.value||'10'),bulk:parseFloat(sbulk.value||'0')})});};
 const es=new EventSource('/events');
 es.onmessage=e=>{const d=JSON.parse(e.data);
@@ -197,6 +198,9 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
   else if(d.phase==='sta'){const sp=document.getElementById('sta'+d.qid);
     if(sp)sp.innerHTML=`STA-TTFT <b>${d.sta_ttft_ms}</b>ms`;}
+  else if(d.phase==='matrix'){const t=d.rows||[];const mo=document.getElementById('matrixout');
+    if(mo)mo.innerHTML='<b>四模式对比</b> ' + t.map(r=>`${r.mode}: STA ${r.sta_p50||'-'}ms / 越队${r.ai_jump} / 驱逐${r.evicted}`).join(' | ')
+      + (d.done?'':' …');}
   else if(d.phase==='stats'){
     const fh=(d.fps_hist||[]).slice(-5);const fav=fh.length?(fh.reduce((a,b)=>a+b,0)/fh.length):(d.fps||0);fpsnow.textContent=fav.toFixed(1)+' fps';
     ttftnow.textContent=(d.ttft_p50!==null&&d.ttft_p50!==undefined)?d.ttft_p50+' ms':'–';
@@ -243,7 +247,7 @@ class State:
         self.lost_ids = set()
         self.loss = a.loss
         self.fps_hist = collections.deque(maxlen=120)
-        self.sched_mode = "off"
+        self.sched_mode = "fifo"
         self.sched_rate = a.sched_rate_mbps
         self.bulk_mbps = a.bulk_mbps
         self.sched_cap = a.sched_capacity
@@ -330,11 +334,6 @@ class State:
 
 
     def _tx_frame(self, key, frame):
-        if self.sched_mode == "off":
-            ok = self._wire_send(frame)
-            if not ok and key is not None:
-                self.rbuf.retry_now(key)
-            return
         it = QItem(flow=0, msg_id=(key[0] if key else 0), kind="ai",
                    t0_ns=time.monotonic_ns(), nbytes=len(frame),
                    frame=frame, key=key)
@@ -430,10 +429,9 @@ class State:
                 self.sched_rate = rate
             if bulk is not None:
                 self.bulk_mbps = bulk
-            if mode != "off":
-                self.sched.mode = mode
+            self.sched.mode = mode
             self.bulk_on = (self.bulk_mbps or 0) > 0
-        if (mode != "off" or self.bulk_on) and not self.drain_on:
+        if not self.drain_on:
             self.drain_on = True
             threading.Thread(target=self.drain_loop, daemon=True).start()
         return {"mode": self.sched_mode, "rate": self.sched_rate,
@@ -460,6 +458,44 @@ class State:
             except Exception:
                 pass
             time.sleep(0.02)
+
+
+    def start_matrix(self, secs=20):
+        if getattr(self, "matrix_running", False):
+            return False, "已在对比中"
+        self.matrix_running = True
+        self.matrix_rows = []
+
+        def worker():
+            import statistics
+            for mode in ("fifo", "quota", "ai-first", "both"):
+                self.set_sched(mode)
+                n0 = len(self.sta_ttfts)
+                ok, _ = self.start_run()
+                if not ok:
+                    time.sleep(2)
+                    continue
+                time.sleep(secs)
+                self.stop_run()
+                time.sleep(2)
+                vals = self.sta_ttfts[n0:]
+                if len(vals) > 1:
+                    vals = vals[1:]
+                s = self.sched_view()
+                self.matrix_rows.append({
+                    "mode": mode,
+                    "n": len(vals),
+                    "sta_p50": round(statistics.median(vals), 1) if vals else None,
+                    "ai_jump": s["ai_jump"],
+                    "evicted": s["evicted"],
+                    "rejected": s["rejected"],
+                })
+                self.push({"phase": "matrix", "rows": self.matrix_rows})
+            self.matrix_running = False
+            self.push({"phase": "matrix", "rows": self.matrix_rows, "done": True})
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True, "对比已启动"
 
     def stop_run(self):
         with self.run_lock:
@@ -503,8 +539,8 @@ class State:
             self.outstanding.clear()
             self.rbuf.clear()
             with self.sched_lock:
-                self.sched = Scheduler("fifo" if self.sched_mode == "off" else self.sched_mode,
-                                       self.sched_cap, self.min_per_flow, lambda *a: None)
+                self.sched = Scheduler(self.sched_mode, self.sched_cap,
+                                       self.min_per_flow, lambda *a: None)
             with self.lock:
                 self.stats["sent_ai"] = 0
                 self.stats["sent_bulk"] = 0
@@ -524,6 +560,9 @@ class State:
             print("MODEL_UNLOAD_FAIL %s" % exc, flush=True)
 
     def start_run(self):
+        if not self.drain_on:
+            self.drain_on = True
+            threading.Thread(target=self.drain_loop, daemon=True).start()
         with self.run_lock:
             if self.run["running"]:
                 return False, "已在运行"
@@ -822,6 +861,15 @@ def make_handler(st):
                 except Exception as exc:
                     out = {"error": str(exc)}
                 body = json.dumps(out).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/matrix":
+                ok, msg = st.start_matrix(20)
+                body = json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
