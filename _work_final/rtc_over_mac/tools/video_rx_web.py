@@ -248,6 +248,7 @@ class State:
         self.qseq = 0
         self.q_lock = threading.Lock()
         self.bulk_on = False
+        self.bulk_tpl = self.dst + self.src + (0x88B7).to_bytes(2, "big") + b"\x00" * (1400 - 14)
         self.drain_on = False
         self.sched_stats = {"depth": 0, "ai_jump": 0, "evicted": 0,
                             "sent_ai": 0, "sent_bulk": 0}
@@ -418,14 +419,14 @@ class State:
                 time.sleep(0.05)
                 continue
             per_tick = max(1, int((self.bulk_mbps * 1e6 / 8.0) / size / 100))
+            tpl = self.bulk_tpl
             for _ in range(per_tick):
-                frame = self.dst + self.src + (0x88B7).to_bytes(2, "big") + b"\x00" * (size - 14)
                 with self.q_lock:
                     if len(self.bulk_q) >= self.sched_cap:
                         self.bulk_q.popleft()
                         self.sched_stats["evicted"] += 1
                     self.qseq += 1
-                    self.bulk_q.append((self.qseq, None, frame))
+                    self.bulk_q.append((self.qseq, None, tpl))
                 self._sync_sched()
             time.sleep(0.01)
 
@@ -436,10 +437,10 @@ class State:
                 self.sched_rate = rate
             if bulk is not None:
                 self.bulk_mbps = bulk
-            self.bulk_on = mode != "off" and (self.bulk_mbps or 0) > 0
+            self.bulk_on = (self.bulk_mbps or 0) > 0
             if not self.bulk_on:
                 self.bulk_q.clear()
-        if mode != "off" and not self.drain_on:
+        if (mode != "off" or self.bulk_on) and not self.drain_on:
             self.drain_on = True
             threading.Thread(target=self.drain_loop, daemon=True).start()
         self._sync_sched()
