@@ -1032,24 +1032,26 @@ def main():
     ap.add_argument("--tx-loop", type=int, default=1)
     a = ap.parse_args()
     st = State(a)
-    import base64 as _b64, requests as _rq
-    png = _b64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f6f0000000049454e44ae426082")).decode()
-    t_w = time.monotonic()
-    try:
-        _rq.post(a.ollama + "/api/generate", json={"model": a.model, "prompt": "warmup",
-                "images": [png], "stream": False, "options": {"num_predict": 1}},
-                timeout=300)
-        print("WARMUP %.1fs" % (time.monotonic() - t_w), flush=True)
+    def _warmup():
+        import base64 as _b64, requests as _rq
+        png = _b64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f6f0000000049454e44ae426082")).decode()
+        t_w = time.monotonic()
         try:
-            t_w2 = time.monotonic()
-            _rq.post(a.ollama + "/api/generate", json={"model": a.retry_model,
-                     "prompt": "warmup", "images": [png], "stream": False,
-                     "options": {"num_predict": 1}}, timeout=300)
-            print("WARMUP_RETRY %.1fs" % (time.monotonic() - t_w2), flush=True)
+            _rq.post(a.ollama + "/api/generate", json={"model": a.model, "prompt": "warmup",
+                    "images": [png], "stream": False, "options": {"num_predict": 1}},
+                    timeout=300)
+            print("WARMUP %.1fs" % (time.monotonic() - t_w), flush=True)
+            try:
+                t_w2 = time.monotonic()
+                _rq.post(a.ollama + "/api/generate", json={"model": a.retry_model,
+                         "prompt": "warmup", "images": [png], "stream": False,
+                         "options": {"num_predict": 1}}, timeout=300)
+                print("WARMUP_RETRY %.1fs" % (time.monotonic() - t_w2), flush=True)
+            except Exception as exc:
+                print("WARMUP_RETRY_FAIL %s" % exc, flush=True)
         except Exception as exc:
-            print("WARMUP_RETRY_FAIL %s" % exc, flush=True)
-    except Exception as exc:
-        print("WARMUP_FAIL %s" % exc, flush=True)
+            print("WARMUP_FAIL %s" % exc, flush=True)
+    threading.Thread(target=_warmup, daemon=True).start()
     rx = PcapRx(a.ip, bpf="ether proto 0x88b5 or ether proto 0x88b6 or ether proto 0x88b8")
     ts = [threading.Thread(target=capture_loop, args=(st, rx), daemon=True),
           threading.Thread(target=expire_loop, args=(st,), daemon=True),
