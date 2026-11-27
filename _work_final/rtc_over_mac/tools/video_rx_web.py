@@ -209,7 +209,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
   else if(d.phase==='sta'){const sp=document.getElementById('sta'+d.qid);
     if(sp)sp.innerHTML=`STA-TTFT <b>${d.sta_ttft_ms}</b>ms`;}
   else if(d.phase==='matrix'){const t=d.rows||[];const mo=document.getElementById('matrixout');
-    if(mo)mo.innerHTML='<b>四模式对比</b> ' + t.map(r=>`${r.mode}: STA ${r.sta_p50||'-'}ms / 越队${r.ai_jump} / 驱逐${r.evicted}`).join(' | ')
+    if(mo)mo.innerHTML='<b>四模式对比</b> ' + t.map(r=>`${r.mode}: 传输 ${r.xfer_p50||'-'}ms / 越队${r.ai_jump} / 驱逐${r.evicted}`).join(' | ')
       + (d.done?'':' …');}
   else if(d.phase==='stats'){
     const fh=(d.fps_hist||[]).slice(-5);const fav=fh.length?(fh.reduce((a,b)=>a+b,0)/fh.length):(d.fps||0);fpsnow.textContent=fav.toFixed(1)+' fps';
@@ -479,10 +479,11 @@ class State:
             time.sleep(0.02)
 
 
-    def start_matrix(self, secs=20):
+    def start_matrix(self, secs=45):
         if getattr(self, "matrix_running", False):
             return False, "已在对比中"
         self.matrix_running = True
+        self.matrix_active = True
         self.matrix_rows = []
 
         def worker():
@@ -497,20 +498,24 @@ class State:
                 time.sleep(secs)
                 self.stop_run()
                 time.sleep(2)
-                vals = self.sta_ttfts[n0:]
-                if len(vals) > 1:
-                    vals = vals[1:]
+                with self.lock:
+                    xf = dict(self.xfer_series)
+                    sta = dict(self.sta_series)
+                xv = [v for q, v in sorted(xf.items()) if q != 1]
+                sv = [v for q, v in sorted(sta.items()) if q != 1]
                 s = self.sched_view()
                 self.matrix_rows.append({
                     "mode": mode,
-                    "n": len(vals),
-                    "sta_p50": round(statistics.median(vals), 1) if vals else None,
+                    "n": len(xv),
+                    "xfer_p50": round(statistics.median(xv), 1) if xv else None,
+                    "sta_p50": round(statistics.median(sv), 1) if sv else None,
                     "ai_jump": s["ai_jump"],
                     "evicted": s["evicted"],
                     "rejected": s["rejected"],
                 })
                 self.push({"phase": "matrix", "rows": self.matrix_rows})
             self.matrix_running = False
+            self.matrix_active = False
             self.push({"phase": "matrix", "rows": self.matrix_rows, "done": True})
 
         threading.Thread(target=worker, daemon=True).start()
@@ -524,14 +529,6 @@ class State:
             self.run["running"] = False
             self.run["last_msg"] = "已停止"
             self.rbuf.clear()
-            with self.lock:
-                self.prev_series = dict(self.sta_series)
-                self.prev_xfer = dict(self.xfer_series)
-                self.sta_series = {}
-                self.sta_ttfts = []
-                self.sta_map = {}
-                self.model_map = {}
-                self.xfer_series = {}
         if proc is not None:
             try:
                 proc.terminate()
@@ -551,6 +548,15 @@ class State:
         return True, "已停止"
 
     def reset_for_run(self):
+        with self.lock:
+            self.prev_series = dict(self.sta_series)
+            self.prev_xfer = dict(self.xfer_series)
+            self.sta_series = {}
+            self.sta_ttfts = []
+            self.sta_map = {}
+            self.model_map = {}
+            self.xfer_series = {}
+
         """Clear the Q/A panel and all per-run counters; drop queued questions."""
         with self.lock:
             while True:
@@ -577,6 +583,8 @@ class State:
 
     def unload_model(self):
         """Unload the model so the next run starts from a clean state."""
+        if getattr(self, "matrix_active", False):
+            return
         import requests
         try:
             requests.post(self.a.ollama + "/api/generate",
