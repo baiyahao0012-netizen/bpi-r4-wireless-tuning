@@ -108,7 +108,7 @@ canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:
     <div class="panel charts">
       <div class="chart-head"><h3>帧率 FPS</h3><span id="fpsnow">–</span></div>
       <canvas id="fps" width="900" height="64"></canvas>
-      <div class="chart-head"><h3>首块时延 TTFT</h3><span id="ttftnow">–</span></div>
+      <div class="chart-head"><h3>STA-TTFT（按问题序号）</h3><span id="ttftnow">–</span></div>
       <canvas id="ttft" width="900" height="54"></canvas>
       <div class="metrics" id="met2"></div><div id="matrixout" class="sparklab" style="margin-top:4px"></div>
     </div>
@@ -125,6 +125,17 @@ const btn=$('btn'),st=$('st'),met=$('met'),met2=$('met2'),loss=$('loss'),smode=$
       cvF=$('fps'),cxF=cvF.getContext('2d'),cvT=$('ttft'),cxT=cvT.getContext('2d');
 function fit(cv){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;
   if(cv.width!==Math.round(r.width*d)||cv.height!==Math.round(r.height*d)){cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);}return d;}
+
+function drawSeries(cv,cx,cur,prev){const d=fit(cv),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
+  const maxQ=23;let mx=1;cur.forEach(p=>{if(p[1]>mx)mx=p[1];});prev.forEach(p=>{if(p[1]>mx)mx=p[1];});
+  cx.strokeStyle='#1f242c';cx.lineWidth=1;for(let i=1;i<4;i++){const y=H*i/4;cx.beginPath();cx.moveTo(0,y);cx.lineTo(W,y);cx.stroke();}
+  const X=q=>2+(q-1)*(W-4)/Math.max(1,maxQ-1), Y=v=>H-3-(v/mx)*(H-8);
+  if(prev&&prev.length){cx.strokeStyle='#555';cx.setLineDash([4,3]);cx.beginPath();
+    prev.forEach((p,i)=>{i?cx.lineTo(X(p[0]),Y(p[1])):cx.moveTo(X(p[0]),Y(p[1]));});cx.stroke();cx.setLineDash([]);}
+  if(cur&&cur.length){cx.strokeStyle='#e8a04c';cx.lineWidth=2*d;cx.beginPath();
+    cur.forEach((p,i)=>{i?cx.lineTo(X(p[0]),Y(p[1])):cx.moveTo(X(p[0]),Y(p[1]));});cx.stroke();
+    cx.fillStyle='#e8a04c';cur.forEach(p=>{cx.beginPath();cx.arc(X(p[0]),Y(p[1]),2.5*d,0,7);cx.fill();});}
+  cx.fillStyle='#777';cx.font='10px monospace';cx.fillText('x=q1..'+maxQ+'  max='+mx.toFixed(0)+'ms'+((prev&&prev.length)?'  灰=上一轮':''),4,10);}
 function drawLine(cv,cx,arr,color,fill){const d=fit(cv),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
   cx.strokeStyle='#1f242c';cx.lineWidth=1;for(let i=1;i<4;i++){const y=H*i/4;cx.beginPath();cx.moveTo(0,y);cx.lineTo(W,y);cx.stroke();}
   if(!arr||!arr.length)return;const mx=Math.max(1,...arr);
@@ -210,7 +221,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
       ['越队',d.ai_jump||0],['驱逐',d.evicted||0],['拒绝',d.rejected||0],['FCFS逆序',d.fcfs_inv||0],['ai/bulk',(d.sent_ai||0)+'/'+(d.sent_bulk||0)]]
       .map(([k,v])=>`<span class="m">${k} <b>${v}</b></span>`).join('');
     drawLine(cvF,cxF,d.fps_hist||[],'#38a169','rgba(56,161,105,.12)');
-    drawLine(cvT,cxT,d.ttft_hist||[],'#e8a04c','rgba(232,160,76,.12)');
+    drawSeries(cvT,cxT,d.sta_series||[],d.sta_prev||[]);
     if(d.running){st.textContent=`运行中 ${d.elapsed_s||0}s`;btn.textContent='停止测试';btn.classList.add('stop');btn.disabled=false;}
     else{st.textContent=d.last_msg||'空闲';btn.textContent='开始测试';btn.classList.remove('stop');btn.disabled=false;}
   }
@@ -261,6 +272,8 @@ class State:
         self.frames_1s = 0
         self.ttfts = []
         self.sta_ttfts = []
+        self.sta_series = {}
+        self.prev_series = {}
         self.sta_map = {}
         self.outstanding = {}
         self.rbuf = ReliableBuffer(
@@ -294,6 +307,7 @@ class State:
             with self.lock:
                 self.sta_ttfts.append(ms)
                 self.sta_map[p["qid"]] = ms
+                self.sta_series[p["qid"]] = ms
             if self.ledger:
                 self.ledger.write(json.dumps({"event": "sta", "run_tag": self.run.get("tag"),
                     "qid": p["qid"], "sta_ttft_ms": ms,
@@ -504,6 +518,11 @@ class State:
             self.run["running"] = False
             self.run["last_msg"] = "已停止"
             self.rbuf.clear()
+            with self.lock:
+                self.prev_series = dict(self.sta_series)
+                self.sta_series = {}
+                self.sta_ttfts = []
+                self.sta_map = {}
         if proc is not None:
             try:
                 proc.terminate()
@@ -978,6 +997,8 @@ def make_handler(st):
                                  "fps": st.fps_hist[-1] if st.fps_hist else 0,
                                  "fps_hist": list(st.fps_hist),
                                  **st.sched_view(),
+                                 "sta_series": sorted(st.sta_series.items()),
+                                 "sta_prev": sorted(st.prev_series.items()),
                                  "sta_hist": st.sta_ttfts[-20:],
                                  "sta_p50": (sorted(st.sta_ttfts)[len(st.sta_ttfts)//2] if st.sta_ttfts else None),
                                  "ttft_hist": st.ttfts[-20:],
