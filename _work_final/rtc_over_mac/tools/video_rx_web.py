@@ -69,7 +69,7 @@ input[type=number]{width:58px}
 .chart-head h3{margin:0;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.4px;text-transform:uppercase}
 .chart-head span{font-size:12px;color:var(--accent2);font-variant-numeric:tabular-nums}
 canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:6px}
-#fps{height:64px}#ttft{height:54px}
+#fps{height:64px}#ttft{height:96px}
 .metrics{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
 .m{font-size:11px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .m b{color:var(--txt);font-weight:600}
@@ -128,14 +128,22 @@ function fit(cv){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1
 
 function drawSeries(cv,cx,cur,prev){const d=fit(cv),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
   const maxQ=23;let mx=1;cur.forEach(p=>{if(p[1]>mx)mx=p[1];});prev.forEach(p=>{if(p[1]>mx)mx=p[1];});
-  cx.strokeStyle='#1f242c';cx.lineWidth=1;for(let i=1;i<4;i++){const y=H*i/4;cx.beginPath();cx.moveTo(0,y);cx.lineTo(W,y);cx.stroke();}
-  const X=q=>2+(q-1)*(W-4)/Math.max(1,maxQ-1), Y=v=>H-3-(v/mx)*(H-8);
-  if(prev&&prev.length){cx.strokeStyle='#555';cx.setLineDash([4,3]);cx.beginPath();
+  const L=46*d,R=6*d,T=8*d,B=16*d,PW=W-L-R,PH=H-T-B;
+  const X=q=>L+(q-1)*PW/Math.max(1,maxQ-1), Y=v=>T+PH-(v/mx)*PH;
+  cx.font=(11*d)+'px monospace';
+  for(let i=0;i<=3;i++){const v=mx*i/3,y=Y(v);
+    cx.strokeStyle='#1f242c';cx.lineWidth=1;cx.beginPath();cx.moveTo(L,y);cx.lineTo(L+PW,y);cx.stroke();
+    cx.fillStyle='#9aa3b2';cx.textAlign='right';cx.textBaseline='middle';
+    cx.fillText(v.toFixed(0),L-4*d,y);}
+  cx.textAlign='center';cx.textBaseline='top';cx.fillStyle='#9aa3b2';
+  [1,6,12,18,23].forEach(q=>cx.fillText('q'+q,X(q),T+PH+3*d));
+  if(prev&&prev.length){cx.strokeStyle='#666';cx.lineWidth=1.5*d;cx.setLineDash([4*d,3*d]);cx.beginPath();
     prev.forEach((p,i)=>{i?cx.lineTo(X(p[0]),Y(p[1])):cx.moveTo(X(p[0]),Y(p[1]));});cx.stroke();cx.setLineDash([]);}
   if(cur&&cur.length){cx.strokeStyle='#e8a04c';cx.lineWidth=2*d;cx.beginPath();
     cur.forEach((p,i)=>{i?cx.lineTo(X(p[0]),Y(p[1])):cx.moveTo(X(p[0]),Y(p[1]));});cx.stroke();
     cx.fillStyle='#e8a04c';cur.forEach(p=>{cx.beginPath();cx.arc(X(p[0]),Y(p[1]),2.5*d,0,7);cx.fill();});}
-  cx.fillStyle='#777';cx.font='10px monospace';cx.fillText('x=q1..'+maxQ+'  max='+mx.toFixed(0)+'ms'+((prev&&prev.length)?'  灰=上一轮':''),4,10);}
+  cx.font=(9*d)+'px monospace';cx.textAlign='left';cx.textBaseline='top';cx.fillStyle='#777';
+  cx.fillText('ms'+(prev&&prev.length?'  灰=上一轮':''),4*d,1*d);}
 function drawLine(cv,cx,arr,color,fill){const d=fit(cv),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
   cx.strokeStyle='#1f242c';cx.lineWidth=1;for(let i=1;i<4;i++){const y=H*i/4;cx.beginPath();cx.moveTo(0,y);cx.lineTo(W,y);cx.stroke();}
   if(!arr||!arr.length)return;const mx=Math.max(1,...arr);
@@ -213,7 +221,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
       + (d.done?'':' …');}
   else if(d.phase==='stats'){
     const fh=(d.fps_hist||[]).slice(-5);const fav=fh.length?(fh.reduce((a,b)=>a+b,0)/fh.length):(d.fps||0);fpsnow.textContent=fav.toFixed(1)+' fps';
-    ttftnow.textContent=(d.ttft_p50!==null&&d.ttft_p50!==undefined)?d.ttft_p50+' ms':'–';
+    ttftnow.textContent=(d.xfer_p50!==null&&d.xfer_p50!==undefined)?d.xfer_p50+' ms':'–';
     vbadge.textContent=`帧 ${d.frames} · 丢 ${d.lost} · fps ${d.fps||0}`;
     met.textContent=`STA-TTFT ${d.sta_p50!==null&&d.sta_p50!==undefined?d.sta_p50:'-'}ms · 发 ${d.ans_sent||0} · 丢 ${d.ans_dropped||0} · 重传 ${d.ans_retx||0} · 确认 ${d.ans_acked||0} · 过期 ${d.ans_failed||0} · 补救 ${d.recovery||0}%`;
     met2.innerHTML=[['发送',d.ans_sent],['丢失',d.ans_dropped],['重传',d.ans_retx],['确认',d.ans_acked],
