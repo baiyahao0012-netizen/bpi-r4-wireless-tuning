@@ -178,10 +178,10 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     const card=document.createElement('div');card.className='q';card.dataset.t=d.t;card.dataset.idx=d.idx;
     card.innerHTML=`<div class="meta"><span class="tag">#${d.qid}</span><span class="tag">t=${d.t}s</span><span class="tag" id="sta${d.qid}">STA-TTFT –</span>
       <span class="tag">frame ${d.idx}</span>${d.miss?'<span class="tag" style="color:#e05c5c">frame miss</span>':''}</div>
-      <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>
+      <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>`;
     $('log').appendChild(card);gaps[d.qid]=[];$('log').scrollTop=$('log').scrollHeight;
   }
-  else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;
+  else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;}
   else if(d.phase==='delta'){const el=$('a'+d.qid);if(el)el.textContent=(el.textContent||'')+d.text;}
   else if(d.phase==='final'){const el=$('a'+d.qid);
     if(el){el.textContent=d.empty?'[EMPTY/截断] '+(d.answer||''):d.answer;el.classList.remove('streaming');}
