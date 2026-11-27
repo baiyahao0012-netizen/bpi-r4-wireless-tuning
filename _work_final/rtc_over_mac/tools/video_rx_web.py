@@ -179,7 +179,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     card.innerHTML=`<div class="meta"><span class="tag">#${d.qid}</span><span class="tag">t=${d.t}s</span><span class="tag" id="sta${d.qid}">STA-TTFT –</span>
       <span class="tag">frame ${d.idx}</span>${d.miss?'<span class="tag" style="color:#e05c5c">frame miss</span>':''}</div>
       <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>
-      <div class="sparkwrap"><div class="sparklab">等待首块…</div><canvas class="spark" id="s${d.qid}" width="720" height="34"></canvas></div>`;
+      <div class="sparkwrap"><canvas class="spark" id="s${d.qid}" width="720" height="34"></canvas></div>`;
     $('log').appendChild(card);gaps[d.qid]=[];$('log').scrollTop=$('log').scrollHeight;
   }
   else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;
