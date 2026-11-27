@@ -221,7 +221,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
       + (d.done?'':' …');}
   else if(d.phase==='stats'){
     const fh=(d.fps_hist||[]).slice(-5);const fav=fh.length?(fh.reduce((a,b)=>a+b,0)/fh.length):(d.fps||0);fpsnow.textContent=fav.toFixed(1)+' fps';
-    ttftnow.textContent=(d.xfer_p50!==null&&d.xfer_p50!==undefined)?d.xfer_p50+' ms':'–';
+    const xs=(d.xfer_series||[]);const lastv=xs.length?xs[xs.length-1][1]:null;ttftnow.textContent=(lastv!==null?('最新 '+lastv+' ms'):'–')+((d.xfer_p50!==null&&d.xfer_p50!==undefined)?(' · p50 '+d.xfer_p50+' ms'):'');
     vbadge.textContent=`帧 ${d.frames} · 丢 ${d.lost} · fps ${d.fps||0}`;
     met.textContent=`STA-TTFT ${d.sta_p50!==null&&d.sta_p50!==undefined?d.sta_p50:'-'}ms · 发 ${d.ans_sent||0} · 丢 ${d.ans_dropped||0} · 重传 ${d.ans_retx||0} · 确认 ${d.ans_acked||0} · 过期 ${d.ans_failed||0} · 补救 ${d.recovery||0}%`;
     met2.innerHTML=[['发送',d.ans_sent],['丢失',d.ans_dropped],['重传',d.ans_retx],['确认',d.ans_acked],
