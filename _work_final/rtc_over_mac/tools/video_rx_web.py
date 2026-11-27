@@ -703,7 +703,7 @@ def ollama_stream(st, p, idx_used, fr, miss, b64):
     t0_ns = p.get("t0_ns")
     frame_age_ms = round(t1_ns / 1e9 - fr["t_recv"], 3) * 1000 if fr else None
     # no_think + short answer: keep the generation budget for visible tokens
-    prompt = ("/no_think 请仔细观察图片，用4到6句话详细描述画面内容，并回答问题、说明判断依据，总字数100到200字。问题：%s" % text)
+    prompt = ("/no_think 请仔细观察图片，用3到5句话描述画面内容，并回答问题、说明判断依据，总字数80到150字。问题：%s" % text)
     payload = {"model": a.model, "prompt": prompt, "images": [b64], "stream": True,
                "think": False,
                "options": {"num_predict": a.num_predict, "temperature": 0},
@@ -759,7 +759,7 @@ def ollama_stream(st, p, idx_used, fr, miss, b64):
         retried = True
         p2 = dict(payload)
         p2["model"] = a.retry_model
-        p2["prompt"] = ("/no_think 用3到4句话回答，不要思考过程，不超过80个字。问题：%s" % text)
+        p2["prompt"] = ("/no_think 用2到3句话回答，不要思考过程，不超过60个字。问题：%s" % text)
         p2["options"] = {"num_predict": 200, "temperature": 0}
         print("ollama retry qid=%s (empty answer)" % qid, flush=True)
         try:
@@ -1056,7 +1056,7 @@ def main():
     ap.add_argument("--dst-mac", default="90:de:80:1c:6a:7a")
     ap.add_argument("--ollama", default="http://127.0.0.1:11434")
     ap.add_argument("--model", default="qwen3-vl:2b")
-    ap.add_argument("--num-predict", type=int, default=1200)
+    ap.add_argument("--num-predict", type=int, default=900)
     ap.add_argument("--retry-model", default="qwen3-vl:4b")
     ap.add_argument("--loss", type=float, default=0.0)
     ap.add_argument("--answer-timeout-ms", type=float, default=400.0)
