@@ -102,10 +102,12 @@ class Sender:
                     rec["done"] = now
             if p["flags"] & 1:
                 if report is not None:
-                    try:
-                        self.tx.send(metric(self.dst, self.src, report[0], report[1], report[2]))
-                    except OSError:
-                        pass
+                    for _ in range(5):
+                        try:
+                            self.tx.send(metric(self.dst, self.src, report[0], report[1], report[2]))
+                        except OSError:
+                            break
+                        time.sleep(0.01)
                     report = None
                 self.log("first_answer", qid, "")
 

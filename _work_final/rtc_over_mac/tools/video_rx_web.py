@@ -737,6 +737,10 @@ def ollama_stream(st, p, idx_used, fr, miss, b64):
                 now = time.monotonic_ns()
                 if delta and t2 is None:
                     t2 = now
+                    with st.lock:
+                        st.model_map[qid] = round((t2 - t1_ns) / 1e6, 1)
+                        if qid in st.sta_map:
+                            st.xfer_series[qid] = max(0.0, round(st.sta_map[qid] - st.model_map[qid], 1))
                     arrivals.append(0.0)
                     full += delta
                     st.send_answer(qid, seq, 1, t2, delta)
