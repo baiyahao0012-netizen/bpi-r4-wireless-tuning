@@ -179,11 +179,9 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     card.innerHTML=`<div class="meta"><span class="tag">#${d.qid}</span><span class="tag">t=${d.t}s</span><span class="tag" id="sta${d.qid}">STA-TTFT –</span>
       <span class="tag">frame ${d.idx}</span>${d.miss?'<span class="tag" style="color:#e05c5c">frame miss</span>':''}</div>
       <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>
-      <div class="sparkwrap"><div class="sparklab">等待首块…</div><canvas class="spark" id="s${d.qid}" width="720" height="34"></canvas></div>`;
     $('log').appendChild(card);gaps[d.qid]=[];$('log').scrollTop=$('log').scrollHeight;
   }
   else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;
-    const c=$('a'+d.qid);if(c){const l=c.parentElement.querySelector('.sparklab');if(l)l.textContent='生成中…';}}
   else if(d.phase==='delta'){const el=$('a'+d.qid);if(el)el.textContent=(el.textContent||'')+d.text;}
   else if(d.phase==='final'){const el=$('a'+d.qid);
     if(el){el.textContent=d.empty?'[EMPTY/截断] '+(d.answer||''):d.answer;el.classList.remove('streaming');}
@@ -191,11 +189,10 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     if(card){const m=card.querySelector('.meta');const ds=card.dataset;
       m.innerHTML=`<span class="tag">#${d.qid}</span><span class="tag">t=${ds.t}s</span><span class="tag">frame ${ds.idx}</span>`+
         `<span class="tag" id="sta${d.qid}">STA-TTFT <b>${fmt(d.sta_ttft_ms)}</b>ms</span><span class="tag">model TTFT ${fmt(d.ttft_ms)}ms</span><span class="tag">model ${fmt(d.model_ms)}ms</span>`+
-        `<span class="tag">prompt ${fmt(d.prompt_eval_ms)}ms/${fmt(d.prompt_eval_count)}tok</span>`+
         `<span class="tag">gen ${fmt(d.eval_ms)}ms/${fmt(d.eval_count)}tok</span>`+
         `<span class="tag">ITL≈${(d.eval_ms&&d.eval_count>1)?((d.eval_ms/(d.eval_count-1)).toFixed(1)):'-'}ms</span>`+
         (d.hit_cap?'<span class="tag" style="color:#e8a04c">截断</span>':'');}
-    const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
+    }
   else if(d.phase==='sta'){const sp=document.getElementById('sta'+d.qid);
     if(sp)sp.innerHTML=`STA-TTFT <b>${d.sta_ttft_ms}</b>ms`;}
   else if(d.phase==='matrix'){const t=d.rows||[];const mo=document.getElementById('matrixout');
