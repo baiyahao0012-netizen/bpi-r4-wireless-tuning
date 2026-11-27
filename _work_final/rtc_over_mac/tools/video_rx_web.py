@@ -108,7 +108,7 @@ canvas{width:100%;max-width:100%;display:block;background:#0b0d10;border-radius:
     <div class="panel charts">
       <div class="chart-head"><h3>帧率 FPS</h3><span id="fpsnow">–</span></div>
       <canvas id="fps" width="900" height="64"></canvas>
-      <div class="chart-head"><h3>STA-TTFT（按问题序号）</h3><span id="ttftnow">–</span></div>
+      <div class="chart-head"><h3>传输时延（STA-TTFT − model TTFT）</h3><span id="ttftnow">–</span></div>
       <canvas id="ttft" width="900" height="54"></canvas>
       <div class="metrics" id="met2"></div><div id="matrixout" class="sparklab" style="margin-top:4px"></div>
     </div>
@@ -221,7 +221,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
       ['越队',d.ai_jump||0],['驱逐',d.evicted||0],['拒绝',d.rejected||0],['FCFS逆序',d.fcfs_inv||0],['ai/bulk',(d.sent_ai||0)+'/'+(d.sent_bulk||0)]]
       .map(([k,v])=>`<span class="m">${k} <b>${v}</b></span>`).join('');
     drawLine(cvF,cxF,d.fps_hist||[],'#38a169','rgba(56,161,105,.12)');
-    drawSeries(cvT,cxT,d.sta_series||[],d.sta_prev||[]);
+    drawSeries(cvT,cxT,d.xfer_series||[],d.xfer_prev||[]);
     if(d.running){st.textContent=`运行中 ${d.elapsed_s||0}s`;btn.textContent='停止测试';btn.classList.add('stop');btn.disabled=false;}
     else{st.textContent=d.last_msg||'空闲';btn.textContent='开始测试';btn.classList.remove('stop');btn.disabled=false;}
   }
@@ -274,6 +274,9 @@ class State:
         self.sta_ttfts = []
         self.sta_series = {}
         self.prev_series = {}
+        self.model_map = {}
+        self.xfer_series = {}
+        self.prev_xfer = {}
         self.sta_map = {}
         self.outstanding = {}
         self.rbuf = ReliableBuffer(
@@ -308,6 +311,9 @@ class State:
                 self.sta_ttfts.append(ms)
                 self.sta_map[p["qid"]] = ms
                 self.sta_series[p["qid"]] = ms
+                mv = self.model_map.get(p["qid"])
+                if mv is not None:
+                    self.xfer_series[p["qid"]] = max(0.0, round(ms - mv, 1))
             if self.ledger:
                 self.ledger.write(json.dumps({"event": "sta", "run_tag": self.run.get("tag"),
                     "qid": p["qid"], "sta_ttft_ms": ms,
@@ -520,9 +526,12 @@ class State:
             self.rbuf.clear()
             with self.lock:
                 self.prev_series = dict(self.sta_series)
+                self.prev_xfer = dict(self.xfer_series)
                 self.sta_series = {}
                 self.sta_ttfts = []
                 self.sta_map = {}
+                self.model_map = {}
+                self.xfer_series = {}
         if proc is not None:
             try:
                 proc.terminate()
@@ -810,6 +819,11 @@ def ollama_stream(st, p, idx_used, fr, miss, b64):
              "ttft_ms": round((t2 - t1_ns) / 1e6, 1) if t2 else None})
     if t2:
         st.ttfts.append(round((t2 - t1_ns) / 1e6, 1))
+    if t2:
+        with st.lock:
+            st.model_map[qid] = round((t2 - t1_ns) / 1e6, 1)
+            if qid in st.sta_map:
+                st.xfer_series[qid] = max(0.0, round(st.sta_map[qid] - st.model_map[qid], 1))
     st.stats["answers"] += 1
     if st.ledger:
         st.ledger.write(json.dumps({
@@ -997,6 +1011,10 @@ def make_handler(st):
                                  "fps": st.fps_hist[-1] if st.fps_hist else 0,
                                  "fps_hist": list(st.fps_hist),
                                  **st.sched_view(),
+                                 "xfer_series": sorted(st.xfer_series.items()),
+                                 "xfer_prev": sorted(st.prev_xfer.items()),
+                                 "xfer_p50": (sorted(st.xfer_series.values())[len(st.xfer_series) // 2]
+                                              if st.xfer_series else None),
                                  "sta_series": sorted(st.sta_series.items()),
                                  "sta_prev": sorted(st.prev_series.items()),
                                  "sta_hist": st.sta_ttfts[-20:],
