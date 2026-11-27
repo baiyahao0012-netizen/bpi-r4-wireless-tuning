@@ -33,50 +33,6 @@ class QItem(Item):
 from pcap_rx import PcapRx
 from video_proto import FRAME_MAX, ack, answer, mac, parse, question
 
-CHUNKS_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>问答 + 块间隔</title>
-<style>
-body{background:#111;color:#ddd;font-family:"Segoe UI",system-ui,"Microsoft YaHei",sans-serif;margin:0;padding:10px 14px}
-#hdr{display:flex;align-items:center;gap:12px;font-size:12px;color:#9ad;margin-bottom:8px}
-.q{border:1px solid #333;border-left:3px solid #38a169;border-radius:8px;margin:0 0 10px;padding:8px 10px;background:#191919}
-.meta{font-size:11px;color:#888;display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px}
-.meta span{background:#1b1f26;border:1px solid #262b33;border-radius:5px;padding:1px 6px}
-.qq{font-size:13px;color:#dfe6f0;margin:2px 0 5px}
-.a{font-size:13px;line-height:1.5;color:#9fe0b0;white-space:pre-wrap;min-height:18px}
-canvas{width:100%;height:38px;background:#0b0d10;border-radius:4px;display:block;margin-top:6px}
-</style></head><body>
-<div id="hdr"><b>问答 + 块间隔（独立窗口）</b><span id="st">空闲</span><span id="met">—</span></div>
-<div id="log"></div>
-<script>
-const $=id=>document.getElementById(id);
-const es=new EventSource('/events');
-es.onmessage=e=>{const d=JSON.parse(e.data);
-  if(d.phase==='reset'){$('log').innerHTML='';}
-  else if(d.phase==='start'){
-    const c=document.createElement('div');c.className='q';c.id='q'+d.qid;
-    c.innerHTML=`<div class="meta"><span>#${d.qid}</span><span>t=${d.t}s</span><span>frame ${d.idx}</span>`+
-      `<span id="sta${d.qid}">STA-TTFT –</span></div>`+
-      `<div class="qq">${d.question}</div><div class="a" id="a${d.qid}"></div>`+
-      `<canvas id="c${d.qid}" width="900" height="38"></canvas>`;
-    $('log').appendChild(c);$('log').scrollTop=$('log').scrollHeight;}
-  else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;}
-  else if(d.phase==='delta'){const el=$('a'+d.qid);if(el)el.textContent=(el.textContent||'')+d.text;}
-  else if(d.phase==='sta'){const sp=$('sta'+d.qid);if(sp)sp.textContent='STA-TTFT '+d.sta_ttft_ms+'ms';}
-  else if(d.phase==='final'){const el=$('a'+d.qid);
-    if(el)el.textContent=d.empty?'[EMPTY/截断] '+(d.answer||''):d.answer;
-    const cv=$('c'+d.qid);if(cv)draw(cv,d.gaps_ms||[]);}
-  else if(d.phase==='stats'){
-    $('st').textContent=d.running?('运行中 '+(d.elapsed_s||0)+'s'):(d.last_msg||'空闲');
-    $('met').textContent='STA-TTFT p50 '+(d.sta_p50!==null&&d.sta_p50!==undefined?d.sta_p50+'ms':'-');}
-};
-function draw(cv,a){const W=cv.width,H=cv.height,cx=cv.getContext('2d');cx.clearRect(0,0,W,H);
-  if(!a||!a.length)return;const mx=Math.max(1,...a),bw=Math.max(1,(W-4)/a.length);
-  for(let i=0;i<a.length;i++){const h=(a[i]/mx)*(H-4);
-    cx.fillStyle=a[i]>=200?'#e05c5c':(a[i]>=80?'#e8a04c':(a[i]>=40?'#4c9be8':'#38a169'));
-    cx.fillRect(2+i*bw,H-2-h,Math.max(1,bw-1),h);}}
-</script></body></html>"""
-
-
-
 HTML = """<!doctype html><html><head><meta charset="utf-8"><title>RTC-VLM</title>
 <style>
 :root{--bg:#0e1013;--panel:#15181d;--panel2:#1b1f26;--line:#262b33;--txt:#e6e9ef;
@@ -222,10 +178,12 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
     const card=document.createElement('div');card.className='q';card.dataset.t=d.t;card.dataset.idx=d.idx;
     card.innerHTML=`<div class="meta"><span class="tag">#${d.qid}</span><span class="tag">t=${d.t}s</span><span class="tag" id="sta${d.qid}">STA-TTFT –</span>
       <span class="tag">frame ${d.idx}</span>${d.miss?'<span class="tag" style="color:#e05c5c">frame miss</span>':''}</div>
-      <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>`;
+      <div class="qq">${d.question}</div><div class="a streaming" id="a${d.qid}"></div>
+      <div class="sparkwrap"><div class="sparklab">等待首块…</div><canvas class="spark" id="s${d.qid}" width="720" height="34"></canvas></div>`;
     $('log').appendChild(card);gaps[d.qid]=[];$('log').scrollTop=$('log').scrollHeight;
   }
-  else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;}
+  else if(d.phase==='first'){const el=$('a'+d.qid);if(el)el.textContent=d.text;
+    const c=$('a'+d.qid);if(c){const l=c.parentElement.querySelector('.sparklab');if(l)l.textContent='生成中…';}}
   else if(d.phase==='delta'){const el=$('a'+d.qid);if(el)el.textContent=(el.textContent||'')+d.text;}
   else if(d.phase==='final'){const el=$('a'+d.qid);
     if(el){el.textContent=d.empty?'[EMPTY/截断] '+(d.answer||''):d.answer;el.classList.remove('streaming');}
@@ -236,7 +194,7 @@ es.onmessage=e=>{const d=JSON.parse(e.data);
         `<span class="tag">gen ${fmt(d.eval_ms)}ms/${fmt(d.eval_count)}tok</span>`+
         `<span class="tag">ITL≈${(d.eval_ms&&d.eval_count>1)?((d.eval_ms/(d.eval_count-1)).toFixed(1)):'-'}ms</span>`+
         (d.hit_cap?'<span class="tag" style="color:#e8a04c">截断</span>':'');}
-    }
+    const cv=$('s'+d.qid);if(cv)drawSpark(cv,d.gaps_ms||[],d);}
   else if(d.phase==='sta'){const sp=document.getElementById('sta'+d.qid);
     if(sp)sp.innerHTML=`STA-TTFT <b>${d.sta_ttft_ms}</b>ms`;}
   else if(d.phase==='matrix'){const t=d.rows||[];const mo=document.getElementById('matrixout');
@@ -979,14 +937,6 @@ def make_handler(st):
                         except Exception:
                             return
                     time.sleep(0.06)
-                return
-            if self.path == "/chunks":
-                body = CHUNKS_HTML.encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
                 return
             if self.path.startswith("/frame.jpg"):
                 with st.lock:
