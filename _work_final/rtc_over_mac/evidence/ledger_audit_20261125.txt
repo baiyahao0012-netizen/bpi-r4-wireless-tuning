@@ -1,0 +1,143 @@
+
+== E0 ==
+  mids=80 delivered=0 never_sent=0 att_hist={6: 15, 7: 65}
+  ack_rt_ms(p0/p50/p100)=None event_repair_ms=None
+  FAIL mid 200000 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 200001 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 200002 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 200003 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 200004 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 200005 n-sequence broken: [1, 2, 3, 5, 6, 7, 9] (attempt counter double-incremented)
+  FAIL ... 74 more
+
+== E0c ==
+  mids=80 delivered=80 never_sent=0 att_hist={1: 78, 2: 2}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  FAIL mid 200037 n-sequence broken: [1, 3] (attempt counter double-incremented)
+  FAIL mid 200076 n-sequence broken: [1, 3] (attempt counter double-incremented)
+
+== E10 ==
+  FAIL: unreadable
+
+== E10b ==
+  mids=50 delivered=25 never_sent=24 att_hist={0: 24, 1: 24, 2: 1, 8: 1}
+  ack_rt_ms(p0/p50/p100)=(0.0, 15.0, 94.0) event_repair_ms=None
+  FAIL mid 500003 constructed but never transmitted (final=rejected)
+  FAIL mid 500005 constructed but never transmitted (final=rejected)
+  FAIL mid 500007 final=done but no attempt ever got ack:recv
+  FAIL mid 500008 constructed but never transmitted (final=rejected)
+  FAIL mid 500009 constructed but never transmitted (final=rejected)
+  FAIL mid 500011 constructed but never transmitted (final=rejected)
+  FAIL ... 22 more
+  warn mid 500006 client delivered but server final=rejected (terminal state not closed)
+  warn mid 500017 timeout-repair gap 203.0 ms outside [55,200]
+  warn mid 500049 timeout-repair gap 203.0 ms outside [55,200]
+  warn mid 500049 timeout-repair gap 204.0 ms outside [55,200]
+  warn ... 2 more
+
+== E1 ==
+  mids=100 delivered=100 never_sent=0 att_hist={1: 100}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 63.0) event_repair_ms=None
+  => no hard failure
+
+== E1b ==
+  mids=100 delivered=100 never_sent=0 att_hist={1: 96, 2: 4}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 94.0) event_repair_ms=None
+  FAIL mid 100007 n-sequence broken: [1, 3] (attempt counter double-incremented)
+  warn mid 100004 kept sending after ack at n=1 (timer/ack race)
+  warn mid 100005 kept sending after ack at n=1 (timer/ack race)
+  warn mid 100022 kept sending after ack at n=1 (timer/ack race)
+
+== E1buf ==
+  mids=5 delivered=60 never_sent=0 att_hist={1: 5}
+  ack_rt_ms(p0/p50/p100)=(16.0, 16.0, 31.0) event_repair_ms=None
+  note 55 client mid(s) absent from server ledger (expect after eviction/pairing)
+  => no hard failure
+
+== E1c ==
+  mids=60 delivered=0 never_sent=0 att_hist={6: 23, 7: 37}
+  ack_rt_ms(p0/p50/p100)=None event_repair_ms=None
+  FAIL mid 300000 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 300001 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 300002 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 300003 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 300004 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL mid 300005 n-sequence broken: [1, 2, 3, 5, 7, 8, 9] (attempt counter double-incremented)
+  FAIL ... 54 more
+
+== E1usb ==
+  mids=80 delivered=80 never_sent=0 att_hist={1: 80}
+  ack_rt_ms(p0/p50/p100)=(15.0, 16.0, 78.0) event_repair_ms=None
+  => no hard failure
+
+== E2 ==
+  mids=40 delivered=40 never_sent=0 att_hist={1: 37, 2: 3}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 78.0) event_repair_ms=None
+  note tx_attempts_total=42 but ledger has 43 attempts (counts sendp() calls only -> rename sendp_calls)
+  note done=42 > 40 mids (counts response ACKs, not messages)
+  => no hard failure
+
+== E3 ==
+  mids=40 delivered=40 never_sent=0 att_hist={1: 35, 2: 3, 3: 1, 5: 1}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 62.0) event_repair_ms=None
+  note tx_attempts_total=45 but ledger has 49 attempts (counts sendp() calls only -> rename sendp_calls)
+  note done=45 > 40 mids (counts response ACKs, not messages)
+  => no hard failure
+
+== E4 ==
+  mids=40 delivered=39 never_sent=0 att_hist={1: 18, 2: 10, 3: 5, 4: 1, 5: 3, 6: 1, 8: 2}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 62.0) event_repair_ms=None
+  warn mid 500039 client delivered but server final=inflight (terminal state not closed)
+  note tx_attempts_total=86 but ledger has 94 attempts (counts sendp() calls only -> rename sendp_calls)
+  note done=79 > 40 mids (counts response ACKs, not messages)
+  => no hard failure
+
+== E4c ==
+  mids=50 delivered=49 never_sent=0 att_hist={1: 46, 2: 3, 9: 1}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  FAIL mid 500000 final=inflight after 9 attempts (should be abandoned)
+
+== E5 ==
+  mids=40 delivered=40 never_sent=0 att_hist={1: 37, 2: 3}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  note done=43 > 40 mids (counts response ACKs, not messages)
+  => no hard failure
+
+== E6 ==
+  mids=40 delivered=40 never_sent=0 att_hist={1: 36, 2: 3, 8: 1}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  warn mid 500000 client delivered but server final=inflight (terminal state not closed)
+  note done=42 > 40 mids (counts response ACKs, not messages)
+  => no hard failure
+
+== E8 ==
+  mids=32 delivered=25 never_sent=0 att_hist={1: 18, 2: 3, 8: 11}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 141.0) event_repair_ms=None
+  warn mid 500000 kept sending after ack at n=1 (timer/ack race)
+  warn mid 500000 client attempts=3 vs server dup_requests=1 (request copy lost in air?)
+  warn mid 500021 timeout-repair gap 359.0 ms outside [55,200]
+  warn mid 500021 timeout-repair gap 1000.0 ms outside [55,200]
+  warn ... 33 more
+  note 8 client mid(s) absent from server ledger (expect after eviction/pairing)
+  note done=34 > 32 mids (counts response ACKs, not messages)
+  => no hard failure
+
+== E8b ==
+  mids=40 delivered=40 never_sent=0 att_hist={1: 39, 2: 1}
+  ack_rt_ms(p0/p50/p100)=(15.0, 16.0, 31.0) event_repair_ms=None
+  warn mid 500000 client attempts=2 vs server dup_requests=0 (request copy lost in air?)
+  warn mid 500024 kept sending after ack at n=1 (timer/ack race)
+  => no hard failure
+
+== E9 ==
+  mids=40 delivered=0 never_sent=0 att_hist={1: 39, 2: 1}
+  ack_rt_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=(0.0, 0.0)
+  FAIL client and server ledgers share no mid (client 100000..100059, server 500000..500039) -> different runs, cannot join
+  FAIL mid 500000 missing in client ledger
+  FAIL mid 500001 missing in client ledger
+  FAIL mid 500002 missing in client ledger
+  FAIL mid 500003 missing in client ledger
+  FAIL mid 500004 missing in client ledger
+  FAIL ... 36 more
+
+TOTAL FAIL=215 WARN=50

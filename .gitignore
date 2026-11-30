@@ -96,3 +96,18 @@ _work_final/rtc/remote_secrets.json
 _work_final/rtc_over_mac/gst-plugins-good-*/
 _work_final/rtc_over_mac/gst-plugins-good-*.tar.xz
 _work_final/rtc_over_mac/_check_*.sh
+
+
+# ---- RTC over MAC: 大文件与个人材料（不要提交）----
+*.h264
+*.yuv
+*.mp4
+*.zip
+_work_final/rtc_over_mac/*.pcap
+_work_final/rtc_over_mac/gst-plugins-good-*/
+_work_final/rtc_over_mac/**/*.tar.xz
+RTC-VLM-DEMO/
+*函调*
+*发展党员*
+*发展对象*
+draft_*/

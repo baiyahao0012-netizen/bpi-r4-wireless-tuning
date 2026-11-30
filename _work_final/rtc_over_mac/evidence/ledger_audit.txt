@@ -1,0 +1,158 @@
+
+== E0 ==
+  mids=80 delivered=0 never_sent=0 max_attempts=7 hist={6: 15, 7: 65}
+  ack_roundtrip_ms(p0/p50/p100)=None event_repair_ms=None
+  FAIL: 80 issue(s)
+    - mid 200000 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 200001 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 200002 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 200003 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 200004 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 200005 n-sequence broken: [1, 2, 3, 5, 6, 7, 9]
+    - mid 200006 n-sequence broken: [1, 2, 3, 5, 6, 7, 9]
+    - mid 200007 n-sequence broken: [1, 2, 3, 5, 6, 7, 9]
+    ... 72 more
+
+== E0c ==
+  mids=80 delivered=80 never_sent=0 max_attempts=2 hist={1: 78, 2: 2}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  FAIL: 2 issue(s)
+    - mid 200037 n-sequence broken: [1, 3]
+    - mid 200076 n-sequence broken: [1, 3]
+
+== E10 ==
+  mids=0 delivered=0 never_sent=0 max_attempts=0 hist={}
+  ack_roundtrip_ms(p0/p50/p100)=None event_repair_ms=None
+  FAIL: 1 issue(s)
+    - empty server ledger
+
+== E10b ==
+  mids=50 delivered=25 never_sent=24 max_attempts=8 hist={0: 24, 1: 24, 2: 1, 8: 1}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 15.0, 94.0) event_repair_ms=None
+  FAIL: 37 issue(s)
+    - mid 500003 has no sends
+    - mid 500005 has no sends
+    - mid 500006 final=rejected (unknown)
+    - mid 500006 client done=True but server final=rejected
+    - mid 500007 final=done but last ack=timeout
+    - mid 500008 has no sends
+    - mid 500009 has no sends
+    - mid 500011 has no sends
+    ... 29 more
+
+== E1 ==
+  mids=100 delivered=100 never_sent=0 max_attempts=1 hist={1: 100}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 63.0) event_repair_ms=None
+  PASS: all invariants hold
+
+== E1b ==
+  mids=100 delivered=100 never_sent=0 max_attempts=2 hist={1: 96, 2: 4}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 94.0) event_repair_ms=None
+  FAIL: 4 issue(s)
+    - mid 100004 kept sending after ack at n=1
+    - mid 100005 kept sending after ack at n=1
+    - mid 100007 n-sequence broken: [1, 3]
+    - mid 100022 kept sending after ack at n=1
+
+== E1buf ==
+  mids=5 delivered=60 never_sent=0 max_attempts=1 hist={1: 5}
+  ack_roundtrip_ms(p0/p50/p100)=(16.0, 16.0, 31.0) event_repair_ms=None
+  PASS: all invariants hold
+
+== E1c ==
+  mids=60 delivered=0 never_sent=0 max_attempts=7 hist={6: 23, 7: 37}
+  ack_roundtrip_ms(p0/p50/p100)=None event_repair_ms=None
+  FAIL: 60 issue(s)
+    - mid 300000 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300001 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300002 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300003 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300004 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300005 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300006 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    - mid 300007 n-sequence broken: [1, 2, 3, 5, 7, 8, 9]
+    ... 52 more
+
+== E1usb ==
+  mids=80 delivered=80 never_sent=0 max_attempts=1 hist={1: 80}
+  ack_roundtrip_ms(p0/p50/p100)=(15.0, 16.0, 78.0) event_repair_ms=None
+  PASS: all invariants hold
+
+== E2 ==
+  mids=40 delivered=40 never_sent=0 max_attempts=2 hist={1: 37, 2: 3}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 78.0) event_repair_ms=None
+  NOTE: tx_attempts_total=42 counts sendp() calls only, ledger has 43 attempts (injected sends excluded) - rename to sendp_calls
+  NOTE: done=42 exceeds mid count 40 (counts ACKs?)
+  PASS: all invariants hold
+
+== E3 ==
+  mids=40 delivered=40 never_sent=0 max_attempts=5 hist={1: 35, 2: 3, 3: 1, 5: 1}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 62.0) event_repair_ms=None
+  NOTE: tx_attempts_total=45 counts sendp() calls only, ledger has 49 attempts (injected sends excluded) - rename to sendp_calls
+  NOTE: done=45 exceeds mid count 40 (counts ACKs?)
+  PASS: all invariants hold
+
+== E4 ==
+  mids=40 delivered=39 never_sent=0 max_attempts=8 hist={1: 18, 2: 10, 3: 5, 4: 1, 5: 3, 6: 1, 8: 2}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 62.0) event_repair_ms=None
+  NOTE: tx_attempts_total=86 counts sendp() calls only, ledger has 94 attempts (injected sends excluded) - rename to sendp_calls
+  NOTE: done=79 exceeds mid count 40 (counts ACKs?)
+  FAIL: 1 issue(s)
+    - mid 500039 client done=True but server final=inflight
+
+== E4c ==
+  mids=50 delivered=49 never_sent=0 max_attempts=9 hist={1: 46, 2: 3, 9: 1}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  FAIL: 1 issue(s)
+    - mid 500000 final=inflight after 9 sends (should be abandoned)
+
+== E5 ==
+  mids=40 delivered=40 never_sent=0 max_attempts=2 hist={1: 37, 2: 3}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  NOTE: done=43 exceeds mid count 40 (counts ACKs?)
+  PASS: all invariants hold
+
+== E6 ==
+  mids=40 delivered=40 never_sent=0 max_attempts=8 hist={1: 36, 2: 3, 8: 1}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=None
+  NOTE: done=42 exceeds mid count 40 (counts ACKs?)
+  FAIL: 1 issue(s)
+    - mid 500000 client done=True but server final=inflight
+
+== E8 ==
+  mids=32 delivered=25 never_sent=0 max_attempts=8 hist={1: 18, 2: 3, 8: 11}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 141.0) event_repair_ms=None
+  NOTE: done=34 exceeds mid count 32 (counts ACKs?)
+  FAIL: 37 issue(s)
+    - mid 500000 kept sending after ack at n=1
+    - mid 500000 client attempts=3 but server dup_requests=1
+    - mid 500021 timeout-repair gap 359.0 ms outside [55,200]
+    - mid 500021 timeout-repair gap 1000.0 ms outside [55,200]
+    - mid 500021 timeout-repair gap 578.0 ms outside [55,200]
+    - mid 500021 client done=True but server final=inflight
+    - mid 500022 kept sending after ack at n=1
+    - mid 500022 timeout-repair gap 610.0 ms outside [55,200]
+    ... 29 more
+
+== E8b ==
+  mids=40 delivered=40 never_sent=0 max_attempts=2 hist={1: 39, 2: 1}
+  ack_roundtrip_ms(p0/p50/p100)=(15.0, 16.0, 31.0) event_repair_ms=None
+  FAIL: 2 issue(s)
+    - mid 500000 client attempts=2 but server dup_requests=0
+    - mid 500024 kept sending after ack at n=1
+
+== E9 ==
+  mids=40 delivered=0 never_sent=0 max_attempts=2 hist={1: 39, 2: 1}
+  ack_roundtrip_ms(p0/p50/p100)=(0.0, 16.0, 47.0) event_repair_ms=(0.0, 0.0)
+  FAIL: 42 issue(s)
+    - mid 500000 injected_drop=0 but 1 sends flagged
+    - mid 500000 missing in client ledger
+    - mid 500001 missing in client ledger
+    - mid 500002 missing in client ledger
+    - mid 500003 missing in client ledger
+    - mid 500004 missing in client ledger
+    - mid 500005 missing in client ledger
+    - mid 500006 missing in client ledger
+    ... 34 more
+
+TOTAL ISSUES: 268

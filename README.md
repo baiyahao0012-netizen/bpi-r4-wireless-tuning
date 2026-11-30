@@ -1,3 +1,9 @@
+> **当前主线（2026-11-30）**：RTC over MAC 实物原型（自定义二层协议 + 应用层重传/调度 + VLM 问答 demo）。
+> 新接手请先读 **[HANDOFF_RTC_OVER_MAC_20261130.md](HANDOFF_RTC_OVER_MAC_20261130.md)**（项目全貌、代码说明、凭据、复现步骤、下一步）。
+> 目标：在三台 OpenWrt 链式拓扑上打通新场景 RTC 链路。
+
+---
+
 # BPI-R4 无线参数实时下发与调度器实验
 
 OpenWrt 6.6.73 · MT7996（mt7996e）· BPI-R4（MT7988A）
