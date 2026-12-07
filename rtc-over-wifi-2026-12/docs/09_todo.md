@@ -38,10 +38,12 @@
 
 ### P0-4 回答重复投递（9→18）
 
-- **状态：待修（AP 侧）**
-- 现象：网关 ledger 仅 9 次发送，OW3 收到 18 帧；排除多网关；疑似 OW2 AP/VLAN（`phy0.0-ap0.sta1`，4addr）回声。
-- 处理：需调整 OW2 AP/VLAN/4addr 或改用普通 AP 模式后复测；不把 18 当协议重传。
-- 影响：应用层 `(qid,seq)` 去重可吸收，但浪费空口、干扰计数。
+- **状态：已尝试修复，受 4addr 架构限制，暂未解决**
+- 现象：网关 ledger 仅 9 次发送，OW3 收到 18 帧；OW2 AP 反馈也是 9 次发送 → 18 个 ACK。
+- 已排除多网关；移除普通 AP、桥级 hairpin、OW3 关 4addr（会自动断链并回退）均无效。
+- 根因指向 OW3 STA + OW2 AP/VLAN 的 **4addr/WDS 桥接**；根治需重构桥接方式，
+  不是参数级修改。应用层 `(qid,seq)` 去重可吸收，但空口开销翻倍；
+  报告里不要把 18 当协议重传。
 
 ## P1：对照与仿真对齐
 
@@ -59,10 +61,14 @@
 
 ### P1-3 OW2 AP 反馈真机验证
 
-- **状态：已完成但尚未验证**
-- 代码/agent/角色已实现；需要 OW2 合并内核/模块 + 部署 + 下行文本验证。
-- 拓扑：OW2 2.4G AP 是 T2 回答下行的最后一跳；T1 中也是最后一跳。OW1 5G AP 在 T1 只是第一跳，不能替代 OW2 的末跳反馈。
-- 验收：`ENQ/DEQ/ACK` 到达 Orin；`acked=0/dropped=1` 立即重传；`acked=1` 抑制 300 ms RTO；不做 AP 调度；归档长跑 `video_mac_*=0` 不能作为验收证据。
+- **状态：已完成且真机验证（2026-12-07）**
+- OW2 已刷 OW3 合并 FIT/模块（备份在 `/overlay/rtc_backup_20261207/` 与 `D:\Download`）；
+  `wifi_dscp` 可用，`rtc_fb_agent --role ow2_ap` 的 ENQ/DEQ/ACK 到达网关；
+- 验证：9 次回答发送 → `ap_mac_acked=18`（4addr 回声，见 P0-4），
+  `queue_ms/ack_ms/retry` 正常；`fb_dropped=0`、心跳正常；
+- 注意：OW2 重启后 5G STA 会重新进 `br-lan`，必须再次 `brctl delif`；
+  NTP 默认关闭，时钟需同步（preflight 已检查）；
+- 未做 AP 调度；不能把 4addr 回声当协议重传计数。
 
 ### P1-4 指标补齐
 

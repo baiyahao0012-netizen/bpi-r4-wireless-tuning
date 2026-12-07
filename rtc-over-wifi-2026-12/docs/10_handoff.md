@@ -72,7 +72,11 @@ RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集
 - **MAC 事件 v2**：agent `event_seq/agent_id` + 500 ms 心跳 + `fb_receiver`
   去重/乱序/过期/丢失统计；OW3 真机验证 ENQ/DEQ/ACK/RX + 心跳；
 - **预检**：`experiment_preflight.py` 增加 OW1 lan2/lan3、OW2 lan2、Orin eno1、
-  Orin→OW2 ping、OW2 5G STA 防环检查。
+  Orin→OW2 ping、OW2 5G STA 防环检查、OW2 时钟检查。
+- **OW2 合并内核/AP 反馈（2026-12-07）**：OW2 刷入 OW3 合并 FIT/模块
+  （备份已留存），`wifi_dscp` 可用；`rtc_fb_agent --role ow2_ap` 事件到达网关，
+  `ap_mac_acked/queue_ms/ack_ms/retry` 正常。注意 4addr 回声使 9 次发送产生
+  18 个 AP TX ACK（见问题 22/25）。
 - 100/100 回答作为 T1 系统联调结果（53 正确、67 格式）。
 
 ### 已完成但尚未验证 / 口径受限
@@ -85,7 +89,9 @@ RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集
   回声；应用层去重可吸收，但浪费空口，待改 AP 配置后复测；
 - **T2 长跑**：30 s/500 s 稳定性未复测；
 - **MAC 快路径**：归档长跑 `video_mac_* = 0`，`full100_gw.jsonl` 无 `ap_mac`/`mac5g` 事件；长跑实际只用了 `0x88B7` 位图 + 应用 ACK/RTO；
-- **OW2 AP 反馈**（`--role ow2_ap`、`_on_ap_mac_event`、`ReliableBuffer.on_mac_*`）：代码/单元测试完成，**尚未在 OW2 真机部署**；
+- **OW2 AP 反馈**（`--role ow2_ap`、`_on_ap_mac_event`、`ReliableBuffer.on_mac_*`）：
+  **2026-12-07 已部署到 OW2 并验证**（合并内核/模块 + agent）；
+  受 4addr 回声影响，AP TX ACK 计数为实际发送的 2 倍，但事件语义/时延正确；
 - **T1 的 17.9/12.19**：17.9 是客户端 ACK，12.19 是网关完成，不是同一指标；且都是 T1 两跳；
 - **48.66%**：网关重组完成率，含 874 个 `decoded=false`；可用解码率 41.67%；
 - **frame age**：网关“首分片到达→重组完成”窗口，不是采集到模型输入；

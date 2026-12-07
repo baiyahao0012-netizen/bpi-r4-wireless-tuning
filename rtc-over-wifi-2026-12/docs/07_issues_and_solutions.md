@@ -206,3 +206,41 @@ TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适
 **现象**：用户要求服务器模型为 `Qwen/Qwen3-VL-2B-Instruct`；2026-12-07 实测 vLLM `/v1/models` 仍返回 `qwen2.5-vl-3b-instruct`。
 
 **处理**：网关默认改为 `Qwen/Qwen3-VL-2B-Instruct`，并在启动时查询 `/v1/models`，不匹配时打印 `WARNING`。**切换 vLLM 模型并重启后**再做真实客户端 E2E；否则会 404。
+
+## 24. OW2 合并内核/AP 反馈真机部署（2026-12-07，已完成）
+
+**操作**：
+
+- OW2 备份：FIT `/overlay/rtc_backup_20261207/ow2_fit_backup.bin`（md5 `3c5442cc…`）、
+  `/etc`、官方模块 tar；另存 `D:\Download\ow2_*_20261207.*`；
+- 写入 OW3 合并 FIT（md5 `478d3eae…`）到 `/dev/mmcblk0p7`，回读校验一致；
+- 解压 OW3 合并模块，`mac80211.ko` md5 `f452c68c…`；
+- `ubus call system reboot` 重启（`reboot` 命令报 I/O error，ubus 正常）。
+
+**验证**：
+
+- `uname -a` = `6.6.73 #2 SMP Mon Nov 2 19:32:30 CST 2026`；
+- `wifi_dscp` tracepoint 存在，字段齐全；
+- `rtc_fb_agent --role ow2_ap --dest 192.168.240.20:9998 --filter1 ans`：
+  9 个回答产生 18 个 `ap_mac` ACK 事件（见问题 22 的 4addr 回声），
+  事件带 `queue_ms/ack_ms/retry`；网关 `ap_mac_acked=18`、`fb_dropped=0`、
+  心跳 18。**AP 反馈链路已打通**。
+
+**重启后注意事项**：
+
+- OW2 时钟重置为 2025-02-06（与 Orin 差约 669 天）；已手动 `date -s` 同步，
+  NTP 默认关闭；`fb_receiver` 已关闭跨主机过期过滤（`max_age_ms=0`），
+  去重仍靠 seq。
+- OW2 的 5G STA 重启后按配置重新进入 `br-lan`，与 lan2 有线再次成环；
+  已再次 `brctl delif br-lan phy0.1-sta0`。**重启后必须检查**；尚未持久化。
+- preflight 现在检查 OW2 时钟；OW2 合并内核需 `--allow-ow2-merged`。
+
+## 25. AP/VLAN 4addr 回声：尝试修复但需架构调整（未解决）
+
+- OW3 STA 与 OW2 AP/VLAN 均 `4addr: on`，OW3 站点挂在 `phy0.0-ap0.sta1`；
+- 移除 AP/VLAN 会断 OW3；移除普通 AP 后重复仍在；
+- 桥级 `nft` hairpin 过滤因接口名解析失败未生效（未继续）；
+- OW3 关 4addr 试验：12 s 内到 Orin 不通，自动回退；4addr 是 OW3 多 MAC 桥接的必需项；
+- **结论**：9 次发送仍产生 18 个 AP TX ACK/18 帧到达 OW3；应用层 `(qid,seq)` 去重可吸收，
+  但空口开销翻倍。根治需要重构 OW3/OW2 的 4addr/WDS 桥接方式（非参数级修改），
+  暂不作为本轮改动。

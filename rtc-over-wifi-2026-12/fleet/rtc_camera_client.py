@@ -184,7 +184,9 @@ class CameraClient:
                                       e2e_timeout=2.000, depth=64, max_retries=8)
         self.qframes = {}
         self.events = queue.Queue()
-        self.fb_receiver = FeedbackReceiver(max_age_ms=500.0)
+        # Clock skew between the agent host and the laptop makes t_real-based
+        # staleness unreliable; seq dedup is the primary guard.
+        self.fb_receiver = FeedbackReceiver(max_age_ms=0.0)
         self.stop = False
         self.last_text = ""
         self.last_text_t = 0.0

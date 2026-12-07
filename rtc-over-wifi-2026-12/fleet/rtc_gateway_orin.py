@@ -92,7 +92,9 @@ class Gateway:
         self.ap_enq = {}
         self.ap_deq = {}
         self.mac_feedback = getattr(args, "mac_feedback", True)
-        self.fb_receiver = FeedbackReceiver(max_age_ms=1000.0)
+        # Do not filter MAC events by t_real: OW2/OW1 clocks may be unsynced
+        # after a reflash.  Duplicates/reordering are handled by event seq.
+        self.fb_receiver = FeedbackReceiver(max_age_ms=0.0)
         threading.Thread(target=self._udp_loop, daemon=True).start()
 
     # ---- output --------------------------------------------------------

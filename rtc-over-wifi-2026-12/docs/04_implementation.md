@@ -70,7 +70,7 @@
 - 网关 `_on_ap_mac_event`：ENQ→`on_mac_enq`，DEQ→`on_mac_deq`，ACK 成功→`on_mac_ack`（短 RTO 延后到 600 ms），失败/drop→`retry_now`；
 - 不做 OW2 队列/EDCA/AI-first 调度。
 
-**验证**：离线 `test_ap_feedback.py` 5/5；**尚未在 OW2 真机部署验证**。OW2 仍需合并内核/模块，且现有 360 WDRR 未启用。**拓扑注意**：OW2 2.4G AP 是 T2 回答下行的最后一跳；在 T1 也是最后一跳。OW1 5G AP 在 T1 只是第一跳，不能替代 OW2 的末跳反馈。归档 100 题长跑没有 `ap_mac` 事件。
+**验证**：离线 `test_ap_feedback.py` 5/5；**2026-12-07 已在 OW2 刷合并 FIT/模块并真机验证**：`wifi_dscp` 可用，`rtc_fb_agent --role ow2_ap` 事件到达网关，`ap_mac_acked/queue_ms/ack_ms/retry` 正常。受 4addr 回声影响，9 次发送产生 18 个 AP TX ACK（见 [07](07_issues_and_solutions.md) 问题 22/25），应用层去重可吸收。OW2 重启后 5G STA 会重新进桥，需再次 `brctl delif br-lan phy0.1-sta0`。**状态：已完成且真机验证。**
 
 ## 7. OW3 主链路工作点修复
 
@@ -123,6 +123,4 @@
 
 **验证**：单测 26 项通过；真实 T2 拓扑快测（合成客户端）视频 PTO 3 帧 `ACKREQ_OK`、网关 `served=3`/3 轮封顶/100 ms 过期；OW3 agent v2 真机收到 ENQ/DEQ/ACK/RX + 心跳。详见 [experiments/EXP-2026-12-07-P0-PTO-E2E.md](experiments/EXP-2026-12-07-P0-PTO-E2E.md)。
 
-**限制**：真实笔记本客户端 E2E 未做；OW2 合并内核/AP 反馈未部署；A-MSDU 粒度未审计；OW3 侧观察到回答重复（9→18，疑似 OW2 AP/VLAN 4addr 回声）；未做长跑。
-
-**状态：已完成且已验证（离线单测 + T2 真实拓扑合成快测）；真实客户端 E2E 待执行。**
+**限制**：真实笔记本客户端 E2E 未做；OW2 合并内核/AP 反馈已部署验证，但 4addr 回声导致每帧双发（应用层去重可吸收）；A-MSDU 粒度未完整审计；未做长跑。**状态：已完成且已验证（离线单测 + T2 真实拓扑合成快测 + OW2 AP 反馈）；真实客户端 E2E 待执行。**

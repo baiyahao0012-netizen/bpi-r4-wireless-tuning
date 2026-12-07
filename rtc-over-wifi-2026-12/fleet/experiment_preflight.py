@@ -156,6 +156,7 @@ def main():
                 "bridged" if bridged_5g else "unbridged")
         carrier = run(c, "cat /sys/class/net/lan2/carrier 2>/dev/null").strip()
         rep.add("OW2 lan2 carrier", carrier == "1", f"carrier={carrier}")
+        epochs["ow2"] = int(run(c, "date +%s").strip() or 0)
         c.close()
     except Exception as exc:
         rep.add("OW2 SSH", False, str(exc)[:160])
@@ -190,7 +191,7 @@ def main():
 
     # --- clock skew -----------------------------------------------------------
     if "orin" in epochs:
-        for name in ("ow1", "ow3"):
+        for name in ("ow1", "ow3", "ow2"):
             if name in epochs and epochs["orin"]:
                 skew = abs(epochs["orin"] - epochs[name])
                 rep.add(f"{name.upper()} clock skew <= 2s", skew <= 2, f"{skew}s")
