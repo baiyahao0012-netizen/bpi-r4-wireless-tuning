@@ -122,6 +122,10 @@ OW4 OBSS-LOAD 192.168.2.1；笔记本 USB 192.168.2.126
 - Orin 有线 `.20` 的 SSH 在 2026-12-07 异常；从笔记本走 `ssh root@192.168.3.203`，网关用 `--iface eno1`。
 - vLLM：目标 `Qwen/Qwen3-VL-2B-Instruct`，`127.0.0.1:8000`；当前实测仍
   `qwen2.5-vl-3b-instruct`，切换前网关会告警。
+- **分析假设**：AP↔算力平台（OW2↔OW1↔Orin）按**有线无损、零延时**处理；
+  实测 1GbE、0% 丢包、RTT 0.565–0.9 ms。MAC 队列丢包可观测为
+  `wifi_dscp` 逐帧 `acked/dropped/retry` + per-station/TID `aqm` 聚合计数；
+  **没有逐包 AQM drop 事件**，也没有逐次重传时间线。
 - 详细见 [02_environment.md](02_environment.md)。
 
 ## 6. 最重要的代码

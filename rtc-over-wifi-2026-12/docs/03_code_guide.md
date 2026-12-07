@@ -29,7 +29,7 @@
 | `fleet/ow3_edca.sh` | OW3 `lan2` 入口 tc/skbedit EDCA 映射 |
 | `fleet/ow3_main_rate.sh` | OW3 主链路固定 EHT MCS9 |
 | `fleet/sim_metrics.py` | 从客户端 JSON + 网关 ledger 计算仿真口径指标 |
-| `fleet/mac_probe.py` | OW2/OW3/OW4 MAC retry/CCA 采样 |
+| `fleet/mac_probe.py` | OW2/OW3/OW4 MAC retry/CCA + **per-station/TID AQM 丢包**采样 |
 | `fleet/run_matrix.py`, `analyze_*`, `report_matrix.py` | 矩阵运行/分析 |
 | `fleet/test_*.py` | 离线单元测试 |
 | `probe/l2echo.py`, `probe/l2ping_win.py` | 原始 L2 探测 |

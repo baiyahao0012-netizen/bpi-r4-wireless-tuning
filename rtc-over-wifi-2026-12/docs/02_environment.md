@@ -32,6 +32,23 @@
 > `brctl delif br-lan phy0.1-sta0` 防环。OW2 NTP 默认关闭，重启会丢时间；
 > preflight 已加 OW2 时钟检查，实验前先 `date -s` 同步。
 
+**qdisc / MAC 队列实测（2026-12-07）：**
+
+| 位置 | 实测 | 说明 |
+|---|---|---|
+| OW3 `br-lan/lan2/phy0.0-sta0` | `noqueue`；`lan2` 另有 ingress | **不是 tc fq_codel** |
+| OW2/OW1 | 未安装 `tc` | 不能设 tc qdisc |
+| Orin `eno1` | `mq` + `pfifo_fast` | 不是 fq_codel |
+| mac80211 AQM | `phy0/aqm` 与 `netdev:<if>/stations/<peer>/aqm` | **fq_codel/AQL 在 mac80211 内部** |
+
+- OW2 `aqm` 累计：`fq_overlimit=158539`、`fq_overmemory=158539`、
+  `fq_collisions=1738801`；OW3 `fq_overlimit=82`；
+- 站点级 `stations/<peer>/aqm` 按 TID 给出 `drops/overlimit/collisions/tx-packets`
+  （`mac_probe.py` 已加 `ow2_aqm_*`/`ow3_aqm_*` 列）；
+- **没有逐包 AQM drop 事件**；逐帧只有 `wifi_dscp` 的 `acked/dropped/retry`。
+- **分析假设**：AP 与算力平台（OW2↔OW1↔Orin）视为**有线无损、零延时**；
+  实测 1GbE、0% 丢包、RTT 0.565–0.9 ms，只影响绝对时延，不影响机制比较。
+
 | 设备 | 端口/接口 | 实测 | 说明 |
 |---|---|---|---|
 | OW3 | `lan2` | carrier 1，1000 Mbps | 接笔记本 |

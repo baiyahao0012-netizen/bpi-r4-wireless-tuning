@@ -83,6 +83,8 @@
 - 已完成：agent v2（seq/agent_id/心跳）、`fb_receiver` 去重/乱序/过期/丢失统计、客户端/网关接入；OW3 实测 ENQ/DEQ/ACK/RX + 心跳。
 - 待做：A-MSDU/A-MPDU 粒度审计（ENQ vs ACK 计数、`dscp=0`/orphan 比例）；必要时关 RTC TID 的 A-MSDU 或记录粒度限制。
 - 注意：agent 目标必须 Orin 数据面 `192.168.240.20`，不是管理面 `192.168.3.203`。
+- AQM 丢包：`mac_probe.py` 已采 per-station/TID `aqm` 聚合计数；若需要**逐包**
+  AQM drop 事件，需在 mac80211 fq_codel drop 路径加 tracepoint（暂不做）。
 
 ## P2：协议/硬件边界
 

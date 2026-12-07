@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Sample MAC-layer counters (retries/failed/CCA) during an experiment.
+"""Sample MAC-layer counters (retries/failed/CCA/AQM) during an experiment.
 
 Reads OW2 AP + OW3 STA + OW4 AP station dumps and 2.4G survey counters.
+Also reads mac80211 per-station AQM (fq_codel) counters:
+  /sys/kernel/debug/ieee80211/phy0/netdev:<if>/stations/<peer>/aqm
 All counters are cumulative; analyze deltas between rows.
 """
 
@@ -41,8 +43,12 @@ def parse_stations(text):
     retries = failed = tx_packets = rx_packets = 0
     signals = []
     bitrates = []
+    station_mac = None
     for line in text.splitlines():
         line = line.strip()
+        m = re.match(r"Station\s+([0-9a-fA-F:]{17})", line)
+        if m and station_mac is None:
+            station_mac = m.group(1).lower()
         m = re.match(r"tx retries:\s*(\d+)", line)
         if m:
             retries += int(m.group(1))
@@ -62,6 +68,7 @@ def parse_stations(text):
         if m:
             bitrates.append(float(m.group(1)))
     return {
+        "station_mac": station_mac,
         "tx_retries": retries,
         "tx_failed": failed,
         "tx_packets": tx_packets,
@@ -69,6 +76,39 @@ def parse_stations(text):
         "signal_min": min(signals) if signals else None,
         "tx_bitrate_max": max(bitrates) if bitrates else None,
     }
+
+
+def parse_aqm(text):
+    """Sum per-TID drops/overlimit/collisions/tx-packets from station aqm."""
+    header = None
+    sums = {"drops": 0, "overlimit": 0, "collisions": 0, "tx_packets": 0}
+    for raw in text.splitlines():
+        parts = raw.split()
+        if not parts:
+            continue
+        if parts[0] == "tid":
+            header = parts
+            continue
+        if header is None or not parts[0].isdigit():
+            continue
+        row = dict(zip(header, parts))
+        for key, col in (("drops", "drops"), ("overlimit", "overlimit"),
+                         ("collisions", "collisions"),
+                         ("tx_packets", "tx-packets")):
+            try:
+                sums[key] += int(row.get(col, 0))
+            except (TypeError, ValueError):
+                pass
+    return sums
+
+
+def read_station_aqm(c, netdev, station_mac):
+    if not station_mac:
+        return None
+    path = (f"/sys/kernel/debug/ieee80211/phy0/netdev:{netdev}"
+            f"/stations/{station_mac}/aqm")
+    text = run(c, f"cat {path} 2>/dev/null")
+    return parse_aqm(text) if text.strip() else None
 
 
 def parse_survey(text, freq="2462 MHz"):
@@ -96,8 +136,12 @@ def main():
     j4 = Jump()
     fields = ["t", "label", "ow2_retries", "ow2_failed", "ow2_tx_packets",
               "ow2_rx_packets", "ow2_signal_min", "ow2_bitrate_max",
+              "ow2_aqm_drops", "ow2_aqm_overlimit", "ow2_aqm_collisions",
+              "ow2_aqm_tx_packets",
               "ow3_retries", "ow3_failed", "ow3_tx_packets", "ow3_rx_packets",
               "ow3_signal_min", "ow3_bitrate_max",
+              "ow3_aqm_drops", "ow3_aqm_overlimit", "ow3_aqm_collisions",
+              "ow3_aqm_tx_packets",
               "ow4_retries", "ow4_failed", "ow4_tx_packets",
               "ow2_active", "ow2_busy", "ow3_active", "ow3_busy"]
     out = open(args.output, "w", newline="", encoding="utf-8")
@@ -108,13 +152,18 @@ def main():
         while time.time() - t0 < args.seconds:
             row = {"t": round(time.time() - t0, 2), "label": args.label}
             try:
-                s2 = parse_stations(run(c2, "iw dev phy0.0-ap0 station dump"))
+                s2 = parse_stations(run(c2, "iw dev phy0.0-ap0.sta1 station dump"))
                 row["ow2_retries"] = s2["tx_retries"]
                 row["ow2_failed"] = s2["tx_failed"]
                 row["ow2_tx_packets"] = s2["tx_packets"]
                 row["ow2_rx_packets"] = s2["rx_packets"]
                 row["ow2_signal_min"] = s2["signal_min"]
                 row["ow2_bitrate_max"] = s2["tx_bitrate_max"]
+                aqm2 = read_station_aqm(c2, "phy0.0-ap0", s2["station_mac"])
+                if aqm2:
+                    for key in ("drops", "overlimit", "collisions",
+                                "tx_packets"):
+                        row[f"ow2_aqm_{key}"] = aqm2[key]
                 a, b = parse_survey(run(c2, "iw dev phy0.0-ap0 survey dump"))
                 row["ow2_active"], row["ow2_busy"] = a, b
             except Exception as exc:
@@ -127,6 +176,11 @@ def main():
                 row["ow3_rx_packets"] = s3["rx_packets"]
                 row["ow3_signal_min"] = s3["signal_min"]
                 row["ow3_bitrate_max"] = s3["tx_bitrate_max"]
+                aqm3 = read_station_aqm(c3, "phy0.0-sta0", s3["station_mac"])
+                if aqm3:
+                    for key in ("drops", "overlimit", "collisions",
+                                "tx_packets"):
+                        row[f"ow3_aqm_{key}"] = aqm3[key]
                 a, b = parse_survey(run(c3, "iw dev phy0.0-sta0 survey dump"))
                 row["ow3_active"], row["ow3_busy"] = a, b
             except Exception as exc:

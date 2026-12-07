@@ -244,3 +244,35 @@ TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适
 - **结论**：9 次发送仍产生 18 个 AP TX ACK/18 帧到达 OW3；应用层 `(qid,seq)` 去重可吸收，
   但空口开销翻倍。根治需要重构 OW3/OW2 的 4addr/WDS 桥接方式（非参数级修改），
   暂不作为本轮改动。
+
+## 26. qdisc / MAC 队列丢包可观测性审计（2026-12-07）
+
+**实测**：
+
+- OW3 `br-lan`/`lan2`/`phy0.0-sta0` = `noqueue`（`lan2` 另有 ingress）；
+  OW2/OW1 未安装 `tc`；Orin `eno1` = `mq` + `pfifo_fast`；
+  **硬件上没有 tc=fq_codel**。
+- mac80211 内部 AQM 是 fq_codel/AQL：
+  - 全局 `/sys/kernel/debug/ieee80211/phy0/aqm`：
+    OW2 `fq_overlimit=158539`、`fq_overmemory=158539`、`fq_collisions=1738801`
+    （累计）；OW3 `fq_overlimit=82`；
+  - 站点级 `/sys/kernel/debug/ieee80211/phy0/netdev:<if>/stations/<peer>/aqm`
+    按 TID 给出 `drops/marks/overlimit/collisions/tx-bytes/tx-packets`；
+    `mac_probe.py` 已加入 `ow2_aqm_*`/`ow3_aqm_*` 采样列。
+
+**可观测性结论**：
+
+| 层次 | 可得 | 粒度 |
+|---|---|---|
+| 逐帧 MAC 结果 | `wifi_dscp` `acked/retry/dropped` + tag | 逐帧（free_txskb/retry-limit 路径） |
+| AQM/fq_codel 丢包 | `aqm` 全局/站点/TID 计数 | **聚合**，非逐包 |
+| 队列时延 | ENQ/DEQ/ACK 时间戳 | 逐帧 |
+| 逐次重传时间线 | 无（固件内部） | 只能 monitor 抓包 |
+
+- 若报告需要“tc=fq_codel”，应写成 **mac80211 AQM fq_codel**，或另行在实验里给有线口
+  挂 tc fq_codel（需先安装 tc），不能把 AP 的队列说成 tc fq_codel。
+- 若必须逐包 AQM drop 事件，需要在 mac80211 fq_codel drop 路径加 tracepoint
+  （新增内核补丁），当前不做。
+
+**AP↔算力平台假设**：OW2↔OW1↔Orin 为有线 1GbE，实测 0% 丢包、
+RTT 0.565–0.9 ms；分析上按**无损、零延时**处理，只关注 2.4G AP↔STA 与 AP 内部 AQM。
