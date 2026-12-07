@@ -54,7 +54,7 @@
 | 系统 | Ubuntu 22.04（Jetson AGX Orin） |
 | 有线 | `eno1 192.168.240.20/24` |
 | Wi-Fi | `wlP1p1s0 192.168.3.203/24`（管理入口） |
-| vLLM | `Qwen2.5-VL-3B-Instruct`，`127.0.0.1:8000`，`--max-num-seqs 1` |
+| vLLM | 目标 `Qwen/Qwen3-VL-2B-Instruct`，`127.0.0.1:8000`，`--max-num-seqs 1`。**2026-12-07 实测仍 serving `qwen2.5-vl-3b-instruct`**，切换需重启 vLLM；网关启动会打印模型名不匹配告警 |
 | 网关 | `/tmp/rtc_demo/rtc_gateway_orin.py`，监听 UDP 9999 |
 | PyAV | `/tmp/rtc_demo/pyav_pkgs` |
 
@@ -80,17 +80,18 @@ python fleet/rtc_gateway_orin.py --help
 ```sh
 scp -O -i ~/.ssh/id_ed25519_rtc_fleet \
   fleet/rtc_gateway_orin.py fleet/reliable.py fleet/rtc_proto.py \
+  fleet/rtc_fb_events.py fleet/fb_receiver.py \
   root@192.168.3.203:/tmp/rtc_demo/
 ```
 
-启动：
+启动（目标模型 `Qwen/Qwen3-VL-2B-Instruct`；若 vLLM 仍 serving 旧名，启动会告警）：
 
 ```sh
 cd /tmp/rtc_demo
 PYTHONPATH=/tmp/rtc_demo/pyav_pkgs:/tmp/rtc_demo \
   python3 rtc_gateway_orin.py --iface eno1 \
   --laptop-mac 40:c2:ba:52:70:95 \
-  --model qwen2.5-vl-3b-instruct \
+  --model Qwen/Qwen3-VL-2B-Instruct \
   --ledger /tmp/rtc_gateway_ledger.jsonl
 ```
 

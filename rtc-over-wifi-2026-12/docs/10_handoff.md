@@ -6,7 +6,7 @@
 
 ## 1. 项目是什么
 
-RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集 720p25 视频并提问，经 Wi-Fi 到 Orin 的 Qwen2.5-VL-3B 推理，答案流式返回。对比：
+RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集 720p25 视频并提问，经 Wi-Fi 到 Orin 的 Qwen/Qwen3-VL-2B-Instruct（目标模型；2026-12-07 实测 vLLM 仍 serving `qwen2.5-vl-3b-instruct`，切换需重启）推理，答案流式返回。对比：
 
 - 传统五层栈：视频 UDP/IP、文本 WebSocket/TCP；
 - RTC-over-MAC：视频/文本直接走 802.11 L2 自定义 EtherType（0x88B5/0x88B6）。
@@ -63,12 +63,27 @@ RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集
 - 固定 10+1 FEC 编解码/单缺片恢复（T1 无 OBSS 626/626、0 dropped）；
 - 动态 FEC 自激机制（T1 复现：25 s、13,401 FEC、84/626 帧）；
 - OW3/OW1 `wifi_dscp` RTC 扩展、OW1 合并内核移植；
-- 模型名 404 bug 修复（`qwen2.5-vl-3b-instruct`）；
+- 模型名 404 bug 修复（历史：`qwen2.5-vl-3b-instruct`）；当前默认已改为
+  `Qwen/Qwen3-VL-2B-Instruct`，启动会查询 `/v1/models` 并在不匹配时告警；
+- **2026-12-07 T2 防环与速率恢复**：OW2 `brctl delif br-lan phy0.1-sta0`，
+  Orin→OW2 0% 丢包/无重复、RTT 0.057/0.565/0.760 ms；OW3 TX 154.8 Mbps；
+- **视频 P0/P1**：`0x88B7` bitmap-request、客户端 PTO、仅未 ACK 分片重传、
+  每分片 15 ms 间隔、网关 `ack_rounds` 3 轮封顶；
+- **MAC 事件 v2**：agent `event_seq/agent_id` + 500 ms 心跳 + `fb_receiver`
+  去重/乱序/过期/丢失统计；OW3 真机验证 ENQ/DEQ/ACK/RX + 心跳；
+- **预检**：`experiment_preflight.py` 增加 OW1 lan2/lan3、OW2 lan2、Orin eno1、
+  Orin→OW2 ping、OW2 5G STA 防环检查。
 - 100/100 回答作为 T1 系统联调结果（53 正确、67 格式）。
 
 ### 已完成但尚未验证 / 口径受限
 
 - **T2 单跳基线**：拓扑已确认，但 30 s/500 s 未重跑；
+- **真实笔记本客户端 E2E**：P0/P1 目前只在 OW3 合成客户端上验证；Windows/Npcap
+  真实客户端 + 真实计时尚未跑；
+- **A-MSDU/A-MPDU 粒度审计**：未做；ENQ 数 vs ACK 数、`dscp=0`/orphan 比例待统计；
+- **回答重复投递**：网关 ledger 9 次发送，OW3 收到 18 帧；疑似 OW2 AP/VLAN 4addr
+  回声；应用层去重可吸收，但浪费空口，待改 AP 配置后复测；
+- **T2 长跑**：30 s/500 s 稳定性未复测；
 - **MAC 快路径**：归档长跑 `video_mac_* = 0`，`full100_gw.jsonl` 无 `ap_mac`/`mac5g` 事件；长跑实际只用了 `0x88B7` 位图 + 应用 ACK/RTO；
 - **OW2 AP 反馈**（`--role ow2_ap`、`_on_ap_mac_event`、`ReliableBuffer.on_mac_*`）：代码/单元测试完成，**尚未在 OW2 真机部署**；
 - **T1 的 17.9/12.19**：17.9 是客户端 ACK，12.19 是网关完成，不是同一指标；且都是 T1 两跳；
@@ -99,7 +114,8 @@ OW4 OBSS-LOAD 192.168.2.1；笔记本 USB 192.168.2.126
 
 - OW3/OW1 合并内核；OW2 官方不改；OW4 OBSS AP。
 - Orin 有线 `.20` 的 SSH 在 2026-12-07 异常；从笔记本走 `ssh root@192.168.3.203`，网关用 `--iface eno1`。
-- vLLM：`qwen2.5-vl-3b-instruct`，`127.0.0.1:8000`。
+- vLLM：目标 `Qwen/Qwen3-VL-2B-Instruct`，`127.0.0.1:8000`；当前实测仍
+  `qwen2.5-vl-3b-instruct`，切换前网关会告警。
 - 详细见 [02_environment.md](02_environment.md)。
 
 ## 6. 最重要的代码
@@ -145,7 +161,7 @@ OW4 OBSS-LOAD 192.168.2.1；笔记本 USB 192.168.2.126
 4. **OW3 TX 可能掉到 6 Mbps**：跑前用 `fleet/ow3_main_rate.sh`，并确认 `iw dev phy0.0-sta0 link` TX 在 100+ Mbps；但 T2 默认基线应先不固定 MCS9。
 5. **OW1 策略路由会丢**：跑 OBSS 前用 `fleet/ow1_obss_policy.sh`；`.150/.154/.157` 不能全走 sta7。它只影响 OBSS STA，不是 RTC 路由修复。
 6. **EDCA 是否真生效需确认**：`tc -s filter show dev lan2 parent ffff:` 的 `Sent` 可能为 0；30 s 结果不能证明所有帧都分类。
-7. **模型名必须 `qwen2.5-vl-3b-instruct`**；错误名会 404 且旧网关静默空回答。
+7. **模型名必须与 vLLM `/v1/models` 一致**；目标 `Qwen/Qwen3-VL-2B-Instruct`，当前服务器仍是 `qwen2.5-vl-3b-instruct`。错误名会 404；网关已加启动自检告警。
 8. **Orin 走 `.203` 管理**；`.20` SSH 可能异常。
 9. **0.03× 不是信道利用率**；CCA 仍可能 70–86%。
 10. **旧协议/新协议、T1/T2、3/4 STA、200/100 ms、动态/固定 FEC 不能混表**。

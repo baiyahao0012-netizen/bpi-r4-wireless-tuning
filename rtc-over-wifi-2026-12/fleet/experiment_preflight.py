@@ -33,6 +33,7 @@ LAPTOP_ETH = "192.168.240.10"
 ORIN_MAC = "4c:bb:47:4c:5f:34"
 LAPTOP_MAC = "40:c2:ba:52:70:95"
 OW2_MAC80211_MD5 = "d562be21358f4332600cae4164ee1bdd"
+OW2_MERGED_MD5 = "f452c68ca1085362cf3b8b1dacc8b9f3"
 
 ROOT = Path(__file__).resolve().parent.parent
 L2PING = ROOT / "probe" / "l2ping_win.py"
@@ -82,6 +83,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-l2", action="store_true", help="skip Scapy/Npcap L2 ping")
     ap.add_argument("--l2-count", type=int, default=10)
+    ap.add_argument("--allow-ow2-merged", action="store_true",
+                    help="accept the OW3 merged mac80211.ko on OW2 "
+                         "(AP feedback deployment)")
+    ap.add_argument("--allow-5g-bridge", action="store_true",
+                    help="allow OW2 phy0.1-sta0 to stay in br-lan "
+                         "(expects STP or another loop guard)")
     args = ap.parse_args()
 
     rep = Report()
@@ -124,16 +131,62 @@ def main():
         except Exception as exc:
             rep.add(f"{name} SSH", False, str(exc)[:160])
 
-    # --- OW2 untouched --------------------------------------------------------
+    # --- OW2 role / link / loop guard ----------------------------------------
     try:
         c = ssh(OW2)
         md5 = run(c, f"md5sum /lib/modules/6.6.73/mac80211.ko 2>/dev/null | awk '{{print $1}}'").strip()
-        rep.add("OW2 official mac80211.ko", md5 == OW2_MAC80211_MD5, md5)
+        if md5 == OW2_MAC80211_MD5:
+            rep.add("OW2 official mac80211.ko", True, md5)
+        elif md5 == OW2_MERGED_MD5 and args.allow_ow2_merged:
+            rep.add("OW2 merged mac80211.ko (allowed)", True, md5)
+        else:
+            rep.add("OW2 mac80211.ko", False,
+                    f"md5={md5} (use --allow-ow2-merged if intended)")
+        if args.allow_ow2_merged:
+            tp = run(c, "ls /sys/kernel/debug/tracing/events/mac80211/ "
+                        "2>/dev/null | grep -c wifi_dscp || true").strip()
+            rep.add("OW2 wifi_dscp present", tp not in ("", "0"),
+                    f"count={tp}")
         tables = run(c, "nft list tables 2>/dev/null | grep -c rtc_guard || true").strip()
         rep.add("OW2 has no guard table", tables == "0", f"rtc_guard tables={tables}")
+        bridge = run(c, "brctl show br-lan 2>/dev/null")
+        bridged_5g = "phy0.1-sta0" in bridge
+        rep.add("OW2 5G STA not bridged (no L2 loop)",
+                (not bridged_5g) or args.allow_5g_bridge,
+                "bridged" if bridged_5g else "unbridged")
+        carrier = run(c, "cat /sys/class/net/lan2/carrier 2>/dev/null").strip()
+        rep.add("OW2 lan2 carrier", carrier == "1", f"carrier={carrier}")
         c.close()
     except Exception as exc:
         rep.add("OW2 SSH", False, str(exc)[:160])
+
+    # --- wired path OW2 <-> OW1 <-> Orin -------------------------------------
+    try:
+        c = ssh(OW1)
+        for nic in ("lan2", "lan3"):
+            carrier = run(c, f"cat /sys/class/net/{nic}/carrier 2>/dev/null").strip()
+            speed = run(c, f"cat /sys/class/net/{nic}/speed 2>/dev/null").strip()
+            rep.add(f"OW1 {nic} link", carrier == "1" and speed == "1000",
+                    f"carrier={carrier} speed={speed}")
+        c.close()
+    except Exception as exc:
+        rep.add("OW1 wired-link SSH", False, str(exc)[:160])
+
+    try:
+        c = ssh(ORIN_WIFI)
+        eth = run(c, "ethtool eno1 2>/dev/null | egrep 'Speed|Link detected'").strip()
+        rep.add("Orin eno1 1GbE link",
+                "1000Mb/s" in eth and "Link detected: yes" in eth,
+                eth.replace("\n", " | ")[:120])
+        ping = run(c, "ping -c 100 -i 0.01 -W 1 192.168.240.12 "
+                      "2>/dev/null | tail -2", timeout=25)
+        m = re.search(r"rtt min/avg/max/mdev = ([\d.]+)/([\d.]+)/", ping)
+        avg = float(m.group(2)) if m else 999.0
+        ok = ("0% packet loss" in ping) and avg < 5.0
+        rep.add("Orin -> OW2 wired ping", ok, f"avg={avg:.3f}ms")
+        c.close()
+    except Exception as exc:
+        rep.add("Orin wired-link SSH", False, str(exc)[:160])
 
     # --- clock skew -----------------------------------------------------------
     if "orin" in epochs:

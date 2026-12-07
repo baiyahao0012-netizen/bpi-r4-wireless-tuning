@@ -35,6 +35,7 @@ T_ACK = 4
 T_CTRL = 5
 T_FRAME_ACK = 6
 T_FEC = 7
+T_VIDEO_ACK_REQ = 8
 
 RTCP = struct.Struct("!4sBBIQ")  # magic, ver, type, tag, t_send_ns
 VI = struct.Struct("!IQHHH")     # frame_idx, pts_us, frag_idx, frag_total, plen
@@ -44,6 +45,7 @@ ACKH = struct.Struct("!III")     # qid, cum, bitmap
 CTRLH = struct.Struct("!IIIHH")   # frame_idx, group_id, last_pkt_id, frag_total, bitmap_len
 FRAME_ACKH = struct.Struct("!IQ")  # frame_idx, decode_ns
 FECH = struct.Struct("!IHHHH")   # frame_idx, group_idx, start_idx, data_count, payload_len
+ACKREQ = struct.Struct("!I")     # frame_idx (client -> gateway bitmap request)
 FEC_GROUP = 10
 
 FLAG_FIRST = 1
@@ -154,6 +156,12 @@ def frame_ack(dst, src, tag, frame_idx, decode_ns):
     return _frame(dst, src, ETH_CTRL, T_FRAME_ACK, tag, 0, body)
 
 
+def video_ack_req(dst, src, tag, frame_idx):
+    """0x88B7 client->gateway PTO: send the current bitmap for this frame."""
+    body = ACKREQ.pack(frame_idx)
+    return _frame(dst, src, ETH_CTRL, T_VIDEO_ACK_REQ, tag, 0, body)
+
+
 def parse(raw):
     if len(raw) < BODY_OFF:
         return None
@@ -206,6 +214,10 @@ def parse(raw):
     if ftype == T_ACK and tclass == 0xC0000000 and len(body) >= ACKH.size:
         qid, cum, bitmap = ACKH.unpack(body[:ACKH.size])
         return {"type": "ack", "tag": tag, "qid": qid, "cum": cum, "bitmap": bitmap}
+    if (ftype == T_VIDEO_ACK_REQ and tclass == 0xC0000000
+            and etype == ETH_CTRL and len(body) >= ACKREQ.size):
+        idx, = ACKREQ.unpack(body[:ACKREQ.size])
+        return {"type": "video_ack_req", "tag": tag, "frame_idx": idx}
     if (ftype == T_CTRL and tclass == 0xC0000000 and etype == ETH_CTRL
             and len(body) >= CTRLH.size):
         idx, group_id, last_pkt_id, total, blen = CTRLH.unpack(

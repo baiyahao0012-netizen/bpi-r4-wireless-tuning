@@ -12,7 +12,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rtc_fb_events import STAGE_NAMES, parse, role_name
+from rtc_fb_events import (STAGE_NAMES, parse, parse_heartbeat,
+                           role_name)
 
 
 def main():
@@ -40,6 +41,21 @@ def main():
             data, addr = s.recvfrom(2048)
         except socket.timeout:
             continue
+        hb = parse_heartbeat(data)
+        if hb is not None:
+            n += 1
+            print(
+                f"{n:4d} HB   role={role_name(hb['role']):7s} "
+                f"agent={hb['agent_id']} seq={hb['seq']} "
+                f"enq={hb['enq']} deq={hb['deq']} "
+                f"ack_ok={hb['ack_ok']} ack_fail={hb['ack_fail']} "
+                f"dropped={hb['dropped']} orphan={hb['orphan']} "
+                f"from={addr[0]}",
+                flush=True,
+            )
+            if args.count and n >= args.count:
+                break
+            continue
         evt = parse(data)
         if evt is None:
             print(f"short/bad packet {len(data)} from {addr}", flush=True)
@@ -52,7 +68,8 @@ def main():
             f"role={role_name(evt['role']):7s} dir={evt['dir']} "
             f"tag={evt['tag']:10d} len={evt['frame_len']} "
             f"acked={evt['acked']} retry={evt['retry']} "
-            f"dropped={evt['dropped']} t_real={evt['t_real']} "
+            f"dropped={evt['dropped']} seq={evt['seq']} "
+            f"agent={evt['agent_id']} t_real={evt['t_real']} "
             f"from={addr[0]}",
             flush=True,
         )

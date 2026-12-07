@@ -104,3 +104,25 @@
 **文件**：`fleet/sim_metrics.py`
 
 **实现**：从客户端 JSON + 网关 ledger 计算视频投递率、frame age P95、TTFT/ITL/E2E、格式/正确率、FEC 开销/恢复。**已完成**；完整 100 题结果见 [06_experiment_results.md](06_experiment_results.md)。**口径限制**：`video_frame` 含 `decoded=false`；`video_expired` 有重复事件和完成/超时重叠；frame age 是重组窗口，不是采集到模型输入；17.9 与 12.19 不是同一指标。详见 [11](11_topology_correction.md)。
+
+## 10. 架构观测边界优化（2026-12-07，T2）
+
+**文件**：`rtc_proto.py`、`rtc_camera_client.py`、`rtc_gateway_orin.py`、`rtc_fb_agent.c`、`rtc_fb_events.py`、`fb_receiver.py`、`experiment_preflight.py`
+
+**实现**：
+
+- `0x88B7` 子类型 8：客户端 bitmap-request；网关 `_on_video_ack_req` 立即回当前位图；
+- 客户端 PTO：默认 50 ms 首探、15 ms 间隔、最多 2 次；无位图到期放弃，不盲发整组；
+- 视频 RTX 与仿真对齐：**只重传未 ACK 分片**；每分片最小间隔 15 ms；`--video-group-rtx` 废弃为 no-op；
+- 网关 `ack_rounds` 修复：非 final 发送自增、3 轮封顶；
+- 文本口径与仿真一致：回答缓冲 `depth=64`、`max_sends=9`（首发+8 次重发）；
+- agent v2：事件尾追加 `event_seq/agent_id`，独立 pthread 心跳（`'RTCH'`，500 ms，分类计数）；
+- `fb_receiver.FeedbackReceiver`：256 位窗口去重、乱序容忍、过期过滤、gap/丢失统计，客户端/网关共用；
+- `experiment_preflight.py`：新增 OW1 lan2/lan3、OW2 lan2、Orin eno1、Orin→OW2 ping、OW2 5G STA 防环检查；`--allow-ow2-merged`/`--allow-5g-bridge` 开关；
+- 网关启动查询 `/v1/models`，模型名不匹配时告警；默认 `Qwen/Qwen3-VL-2B-Instruct`。
+
+**验证**：单测 26 项通过；真实 T2 拓扑快测（合成客户端）视频 PTO 3 帧 `ACKREQ_OK`、网关 `served=3`/3 轮封顶/100 ms 过期；OW3 agent v2 真机收到 ENQ/DEQ/ACK/RX + 心跳。详见 [experiments/EXP-2026-12-07-P0-PTO-E2E.md](experiments/EXP-2026-12-07-P0-PTO-E2E.md)。
+
+**限制**：真实笔记本客户端 E2E 未做；OW2 合并内核/AP 反馈未部署；A-MSDU 粒度未审计；OW3 侧观察到回答重复（9→18，疑似 OW2 AP/VLAN 4addr 回声）；未做长跑。
+
+**状态：已完成且已验证（离线单测 + T2 真实拓扑合成快测）；真实客户端 E2E 待执行。**

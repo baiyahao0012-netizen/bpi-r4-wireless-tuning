@@ -43,7 +43,10 @@ from scapy.arch.windows import get_windows_if_list
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rtc_proto as P
-from rtc_fb_events import ROLE_OW3, ROLE_UNKNOWN, parse as parse_fb_event
+from rtc_fb_events import (ROLE_OW3, ROLE_UNKNOWN,
+                           parse as parse_fb_event,
+                           parse_heartbeat as parse_fb_heartbeat)
+from fb_receiver import FeedbackReceiver
 from rtc_state import ReliableSender
 import webrtc_fec_table as WF
 ORIN_MAC = "4c:bb:47:4c:5f:34"
@@ -181,6 +184,7 @@ class CameraClient:
                                       e2e_timeout=2.000, depth=64, max_retries=8)
         self.qframes = {}
         self.events = queue.Queue()
+        self.fb_receiver = FeedbackReceiver(max_age_ms=500.0)
         self.stop = False
         self.last_text = ""
         self.last_text_t = 0.0
@@ -240,6 +244,8 @@ class CameraClient:
                       "video_frame_acks": 0, "video_fec_pkts": 0,
                       "video_mac_acked": 0, "video_mac_failed": 0,
                       "video_mac_dropped": 0, "video_mac_retx_frags": 0,
+                      "video_pto_requests": 0, "video_pto_expired": 0,
+                      "video_retx_skipped_interval": 0,
                       "answered": 0, "correct": 0, "format_ok": 0,
                       "answers_final": []}
 
@@ -269,11 +275,18 @@ class CameraClient:
             except OSError:
                 break
             evt = parse_fb_event(data)
-            if evt is None or evt["dir"] != 0:
+            if evt is None:
+                hb = parse_fb_heartbeat(data)
+                if hb is not None:
+                    self.fb_receiver.heartbeat(hb)
+                continue
+            if evt["dir"] != 0:
                 continue
             # OW3 is the only sender whose MAC status matters for the
             # uplink video/question path.  Older agents report role 0.
             if evt["role"] not in (ROLE_UNKNOWN, ROLE_OW3):
+                continue
+            if not self.fb_receiver.feed(evt):
                 continue
             self.events.put(evt)
 
@@ -302,6 +315,11 @@ class CameraClient:
             idx = p["frame_idx"]
             with self.video_lock:
                 st = self.video_frames.get(idx)
+                if st is not None:
+                    timer = st.get("pto_timer")
+                    if timer is not None:
+                        timer.cancel()
+                        st["pto_timer"] = None
                 if st and st.get("dropped"):
                     st["dropped"] = False
                     if self.stats["video_frames_dropped"] > 0:
@@ -410,6 +428,11 @@ class CameraClient:
                 return
             if total != st["total"]:
                 return
+            st["last_bitmap_ns"] = time.monotonic_ns()
+            timer = st.get("pto_timer")
+            if timer is not None:
+                timer.cancel()
+                st["pto_timer"] = None
             missing = [fi for fi in range(total) if not P.bitmap_has(bitmap, fi)]
             rtt_ms = (time.monotonic_ns() - st["sent_ns"]) / 1e6
             if not missing:
@@ -430,19 +453,24 @@ class CameraClient:
                 st["dropped"] = True
                 self.stats["video_frames_dropped"] += 1
                 return
+            last_retx = st.setdefault("last_retx_ns", {})
+            min_gap_ns = self.args.video_retx_min_interval_ms * 1e6
+            eligible = [fi for fi in missing
+                        if now_ns - last_retx.get(fi, 0) >= min_gap_ns]
+            if len(eligible) != len(missing):
+                self.stats["video_retx_skipped_interval"] += (
+                    len(missing) - len(eligible))
+            if not eligible:
+                return
             st["rounds"] += 1
+            for fi in eligible:
+                last_retx[fi] = now_ns
             parts = st["parts"]
             pts_us = st["pts_us"]
         # Do not hold the frame lock while sending: the capture/send thread
         # must keep pacing the 25 fps source.
-        retx = missing
-        if self.args.video_group_rtx:
-            group_size = max(1, int(st.get("fec_group", P.FEC_GROUP)))
-            groups = sorted({fi // group_size for fi in missing})
-            retx = sorted({fi for g in groups
-                           for fi in range(g * group_size,
-                                           min((g + 1) * group_size,
-                                               total))})
+        # Simulation-consistent RTX: only fragments without an ACK.
+        retx = eligible
         frames = []
         for fi in retx:
             if fi >= len(parts):
@@ -485,7 +513,9 @@ class CameraClient:
                  for i in range(total)]
         st = {"total": total, "parts": parts, "sent_ns": time.monotonic_ns(),
               "rounds": 0, "acked": False, "len": len(au),
-              "pts_us": int((self.enc_pts - 1) * 1e6 / max(1.0, self.fps))}
+              "pts_us": int((self.enc_pts - 1) * 1e6 / max(1.0, self.fps)),
+              "last_bitmap_ns": None, "pto_rounds": 0, "pto_timer": None,
+              "last_retx_ns": {}}
         with self.video_lock:
             self.video_frames[idx] = st
             while len(self.video_frames) > 64:
@@ -540,6 +570,59 @@ class CameraClient:
         self.latest_idx = idx
         self.stats["frames"] += 1
         self.stats["video_bytes"] += len(au)
+        if self.args.video_retx and self.args.video_pto_ms > 0:
+            self._arm_video_pto(idx)
+
+    def _arm_video_pto(self, idx):
+        """Arm the first-feedback timeout for one frame."""
+        with self.video_lock:
+            st = self.video_frames.get(idx)
+            if not st:
+                return
+            timer = st.get("pto_timer")
+            if timer is not None:
+                timer.cancel()
+            timer = threading.Timer(self.args.video_pto_ms / 1000.0,
+                                    self._video_pto_tick, args=(idx,))
+            timer.daemon = True
+            st["pto_timer"] = timer
+            timer.start()
+
+    def _video_pto_tick(self, idx):
+        """No bitmap at all for this frame -> ask the gateway to resend one."""
+        now_ns = time.monotonic_ns()
+        with self.video_lock:
+            st = self.video_frames.get(idx)
+            if not st or st.get("acked") or st.get("dropped"):
+                return
+            if st.get("last_bitmap_ns") is not None:
+                return
+            age_ms = (now_ns - st["sent_ns"]) / 1e6
+            if (age_ms > self.args.video_deadline_ms
+                    or st.get("pto_rounds", 0) >=
+                    self.args.video_pto_max_rounds):
+                st["dropped"] = True
+                st["pto_timer"] = None
+                self.stats["video_frames_dropped"] += 1
+                self.stats["video_pto_expired"] += 1
+                return
+            request = Ether(P.video_ack_req(
+                self.dst, self.src, P.ctrl_tag(idx), idx))
+            st["pto_rounds"] = st.get("pto_rounds", 0) + 1
+            rounds_left = (st["pto_rounds"] <
+                           self.args.video_pto_max_rounds)
+            delay_ms = (self.args.video_pto_interval_ms if rounds_left else
+                        max(1.0, self.args.video_deadline_ms - age_ms))
+            timer = threading.Timer(delay_ms / 1000.0,
+                                    self._video_pto_tick, args=(idx,))
+            timer.daemon = True
+            st["pto_timer"] = timer
+            timer.start()
+        try:
+            self.tx.send(request)
+            self.stats["video_pto_requests"] += 1
+        except Exception as exc:
+            print(f"video PTO request error: {exc}", flush=True)
 
     # ---- question ------------------------------------------------------
     def _ask(self, text, meta=None):
@@ -797,10 +880,14 @@ class CameraClient:
             self.tx.close()
         except Exception:
             pass
+        self.stats["fb"] = self.fb_receiver.stats
         out = {
             "label": self.label,
             "video": self.video_path,
             "video_retx": self.args.video_retx,
+            "video_group_rtx": bool(self.args.video_group_rtx),
+            "video_pto_ms": self.args.video_pto_ms,
+            "video_retx_min_interval_ms": self.args.video_retx_min_interval_ms,
             "fec": bool(self.args.fec),
             "fec_mode": ("off" if not self.args.fec else
                          "fixed" if self.args.fixed_fec else "dynamic"),
@@ -872,9 +959,19 @@ def main():
     ap.add_argument("--video-deadline-ms", type=float, default=100.0)
     ap.add_argument("--video-rto-ms", type=float, default=0.0,
                     help="wait this long after first missing fragment before RTX")
+    ap.add_argument("--video-pto-ms", type=float, default=50.0,
+                    help="ask for a bitmap if none arrived this long after the "
+                         "frame was sent (0=disable)")
+    ap.add_argument("--video-pto-interval-ms", type=float, default=15.0,
+                    help="gap between PTO bitmap requests")
+    ap.add_argument("--video-pto-max-rounds", type=int, default=2,
+                    help="max bitmap requests per frame before giving up")
+    ap.add_argument("--video-retx-min-interval-ms", type=float, default=15.0,
+                    help="per-fragment minimum gap between retransmissions")
     ap.add_argument("--video-group-rtx", dest="video_group_rtx",
-                    action="store_true", default=True,
-                    help="simulation-style group RTX (default)")
+                    action="store_true", default=False,
+                    help="deprecated/no-op: only unacked fragments are "
+                         "retransmitted (simulation-consistent)")
     ap.add_argument("--no-video-group-rtx", dest="video_group_rtx",
                     action="store_false")
     ap.add_argument("--video-max-rounds", type=int, default=3)

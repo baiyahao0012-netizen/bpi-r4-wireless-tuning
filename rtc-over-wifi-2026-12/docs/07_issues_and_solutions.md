@@ -164,3 +164,45 @@ TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适
 - 先确认 OW3 `rtc_fb_agent` 是否启动、UDP 9999 是否可达、`wifi_dscp` 是否触发；
 - 再在 T2 上做“开/关 MAC 反馈”的同条件 A/B；
 - OW2 AP 反馈需要合并内核/模块，单独验证，不能和 T1 的 OW1 5G ACK 混为一谈。
+
+## 18. T2 双路径环路与 OW3 6 Mbps 降档（2026-12-07）
+
+**现象**：OW2 `lan2` 有线接通后，OW2 的 5G STA（`phy0.1-sta0`）仍在 `br-lan`，与有线形成二层环；`ping` 出现 `+1 duplicates`。同期 OW3 TX 只有 6.0 Mbps。
+
+**处理**：OW2 执行 `brctl delif br-lan phy0.1-sta0`（5G STA 仍关联但不桥接）。之后 Orin→OW2 200×1400 B **0% 丢包、无重复**，RTT 0.057/0.565/0.760 ms；OW3 TX 恢复到 **154.8 Mbps（EHT-MCS6 NSS2）**。
+
+**结论**：6 Mbps 降档与“有线+5G 双路径环路”高度相关（修复后立即恢复）；**尚未用 30 s/500 s 长跑复测**，不能写成已完全证明。
+
+## 19. 网关位图 `ack_rounds` 计数器从未自增
+
+**现象**：`st["ack_rounds"]` 只初始化/读取，从未 `+=1`；网关位图“≤3 轮”上限实际失效，只受 100 ms deadline 约束。
+
+**处理**：`_send_video_ack_locked()` 在非 final 且 `count_round=True` 时自增；客户端 bitmap-request 的即时回应不计轮数。真机快测：3 轮封顶、100 ms 过期正常。
+
+## 20. `trace_pipe` 单读者与 agent 残留
+
+**现象**：重复启动 agent 报 `trace_pipe: Resource busy`；旧 agent 阻塞在 `fgets` 时 `SIGTERM` 不退出，覆盖二进制报 `Text file busy`。
+
+**处理**：每次测试前用 `comm` 精确匹配并 `kill -9`：`for p in /proc/[0-9]*; do [ "$(cat $p/comm)" = rtc_fb_agent ] && kill -9 ${p#/proc/}; done`；测试后 `echo 0 > .../wifi_dscp/enable`。agent 心跳改用独立 pthread，主循环恢复阻塞 `fgets`（select/`_IONBF` 组合在 trace_pipe 上不可靠）。
+
+## 21. agent UDP 目标必须写 Orin 数据面
+
+**现象**：agent 写 `--dest 192.168.3.203:9997`（Orin 管理 Wi-Fi）时，OW3 无路由，监听端 0 事件；心跳也没有。
+
+**处理**：改为 `--dest 192.168.240.20:9997`（Orin eno1）。OW3→Orin 数据面 ping 0% 丢包（RTT≈11 ms）。
+
+## 22. 回答重复：9 次发送、OW3 收到 18 帧（待修）
+
+**现象**：T2 完成测试中，网关 `ReliableBuffer` ledger 明确 `attempts=9`（首发+8 次重发）、Orin eno1 tcpdump 只有 9 个回答；但 OW3 的文本客户端收到 **18 个同源/同目的/同长度** 回答帧，成对出现（间隔 2–100 ms）。已排除多网关实例（进程数=1、`gateway on` 只有 1 条）。
+
+**怀疑**：OW2 的 AP/VLAN（`phy0.0-ap0.sta1`，4addr on）与父 AP 的桥接/回声导致同一帧被送两次；OW3 agent 也观察到自己发出的视频分片出现 RX 事件，支持“AP 侧回声”判断。
+
+**影响**：应用层按 `(qid, seq)` 去重，不会改变答案正确性；但浪费空口/触发多余 ACK，且会干扰事件计数。
+
+**下一步**：需要改 OW2 的 AP/VLAN/4addr 配置（或改用普通 AP 模式）后复测；当前不把 18 当协议重传，也不据此算重传率。0x88b6/type=2 变体帧与本问题很可能同源。
+
+## 23. 模型名现状与目标不一致
+
+**现象**：用户要求服务器模型为 `Qwen/Qwen3-VL-2B-Instruct`；2026-12-07 实测 vLLM `/v1/models` 仍返回 `qwen2.5-vl-3b-instruct`。
+
+**处理**：网关默认改为 `Qwen/Qwen3-VL-2B-Instruct`，并在启动时查询 `/v1/models`，不匹配时打印 `WARNING`。**切换 vLLM 模型并重启后**再做真实客户端 E2E；否则会 404。

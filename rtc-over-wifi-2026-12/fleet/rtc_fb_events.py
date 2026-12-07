@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Shared decoder for the 44-byte rtc_fb_agent UDP event.
+"""Shared decoder for the rtc_fb_agent UDP event (v1 44 B / v2 52 B).
 
-The agent writes:
+v1 layout (little-endian):
 
-    magic 'RTCF' | ver | len | t_mono_ns | t_real_ns | tag | ifindex |
-    frame_len | dir | stage | acked | dropped | retry | tid | rate |
-    role
+    magic 'RTCF' | ver=1 | len | t_mono_ns | t_real_ns | tag | ifindex |
+    frame_len | dir | stage | acked | dropped | retry | tid | rate | role
 
-`role` lives in the old `reserved` u16.  Older agents leave it at 0, so
-role 0 is treated as "unknown" for backwards compatibility.
+v2 appends, after `role`, `seq u32 | agent_id u32` (len=52).  Old consumers
+keep working because the first 44 B are unchanged.
+
+Heartbeats use a separate magic/struct:
+
+    magic 'RTCH' | ver | len | agent_id | seq | enq | deq | ack_ok |
+    ack_fail | dropped | orphan | t_mono
 """
 
 import struct
 
 EVT_FMT = "<IHHQQIIHBBBBBBHH"
-EVT_SIZE = struct.calcsize(EVT_FMT)
-MAGIC = 0x52544346
+EVT_SIZE = struct.calcsize(EVT_FMT)          # 44
+EVT_VER2_SIZE = EVT_SIZE + 8                 # 52
+HB_FMT = "<IHHIIIIIIIIQ"
+HB_SIZE = struct.calcsize(HB_FMT)            # 48
+
+MAGIC = 0x52544346                            # 'RTCF'
+HB_MAGIC = 0x48435452                         # 'RTCH'
 
 ROLE_UNKNOWN = 0
 ROLE_OW3 = 1          # laptop-side STA: uplink video/question TX
@@ -54,6 +63,10 @@ def parse(data):
         struct.unpack(EVT_FMT, data[:EVT_SIZE])
     if magic != MAGIC:
         return None
+    seq = None
+    agent_id = None
+    if length >= EVT_VER2_SIZE and len(data) >= EVT_VER2_SIZE:
+        seq, agent_id = struct.unpack_from("<II", data, EVT_SIZE)
     return {
         "magic": magic,
         "ver": ver,
@@ -71,4 +84,30 @@ def parse(data):
         "tid": tid,
         "rate": rate,
         "role": reserved,
+        "seq": seq,
+        "agent_id": agent_id,
+    }
+
+
+def parse_heartbeat(data):
+    """Return a heartbeat dict, or None."""
+    if len(data) < HB_SIZE:
+        return None
+    (magic, ver, length, agent_id, seq, enq, deq, ack_ok, ack_fail,
+     dropped, orphan, t_mono) = struct.unpack_from(HB_FMT, data)
+    if magic != HB_MAGIC:
+        return None
+    return {
+        "ver": ver,
+        "len": length,
+        "agent_id": agent_id,
+        "role": (agent_id >> 16) & 0xFFFF,
+        "seq": seq,
+        "enq": enq,
+        "deq": deq,
+        "ack_ok": ack_ok,
+        "ack_fail": ack_fail,
+        "dropped": dropped,
+        "orphan": orphan,
+        "t_mono": t_mono,
     }

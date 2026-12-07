@@ -34,7 +34,9 @@ import rtc_proto as P
 from reliable import ReliableBuffer
 from rtc_fb_events import (ROLE_OW1_5G, ROLE_OW2_AP, ROLE_UNKNOWN,
                            STAGE_ACK, STAGE_DEQ, STAGE_ENQ,
-                           parse as parse_fb_event)
+                           parse as parse_fb_event,
+                           parse_heartbeat as parse_fb_heartbeat)
+from fb_receiver import FeedbackReceiver
 
 
 def now_ns():
@@ -60,6 +62,9 @@ class Gateway:
                       "video_fec_pkts": 0, "video_fec_recovered": 0, "video_decode_errors": 0,
                       "video_ack_rounds": 0, "video_dup_frags": 0,
                       "video_expired": 0,
+                      "video_ack_req_served": 0, "video_ack_req_missed": 0,
+                      "video_ack_dropped": 0,
+                      "fb_dropped": 0, "fb_heartbeats": 0,
                       "questions": 0, "answers": 0, "dup_questions": 0,
                       "rx_events": 0, "acks": 0, "empty": 0,
                       "mac5g_acked": 0, "mac5g_failed": 0,
@@ -72,7 +77,9 @@ class Gateway:
         self.sock.bind((args.iface, 0))
         self.sock.settimeout(0.02)
 
-        self.buf = ReliableBuffer(depth=256, rto_ms=args.rto_ms, max_sends=8,
+        # Simulation-aligned text buffer: depth 64, 8 resends after the
+        # initial transmission (max_sends = 1 + 8 = 9).
+        self.buf = ReliableBuffer(depth=64, rto_ms=args.rto_ms, max_sends=9,
                                   on_send=self._send_answer_frame,
                                   ledger_path=args.answer_ledger)
 
@@ -85,6 +92,7 @@ class Gateway:
         self.ap_enq = {}
         self.ap_deq = {}
         self.mac_feedback = getattr(args, "mac_feedback", True)
+        self.fb_receiver = FeedbackReceiver(max_age_ms=1000.0)
         threading.Thread(target=self._udp_loop, daemon=True).start()
 
     # ---- output --------------------------------------------------------
@@ -265,10 +273,18 @@ class Gateway:
         if not st.get("acked"):
             self._send_video_ack_locked(idx, final=True)
 
-    def _send_video_ack_locked(self, idx, final=False):
+    def _send_video_ack_locked(self, idx, final=False, count_round=True):
         st = self.frames.get(idx)
         if not st:
             return
+        if not final and count_round:
+            st["ack_rounds"] = st.get("ack_rounds", 0) + 1
+            drop_first = getattr(self.args, "video_ack_drop_first", 0)
+            if drop_first and st.get("test_ack_dropped", 0) < drop_first:
+                st["test_ack_dropped"] = st.get("test_ack_dropped", 0) + 1
+                self.stats["video_ack_dropped"] += 1
+                st["last_ack"] = time.monotonic()
+                return
         total = int(st["total"])
         blen = (total + 7) // 8
         bitmap = bytearray(blen)
@@ -292,6 +308,19 @@ class Gateway:
         if final:
             st["acked"] = True
             st["ack_timer"] = None
+
+    def _on_video_ack_req(self, p):
+        """Client PTO: send the current bitmap for this frame right away."""
+        idx = p["frame_idx"]
+        with self.frame_lock:
+            st = self.frames.get(idx)
+            if not st or st.get("expired") or st["total"] <= 0:
+                self.stats["video_ack_req_missed"] += 1
+                return
+            self.stats["video_ack_req_served"] += 1
+            complete = len(st["parts"]) >= st["total"]
+            self._send_video_ack_locked(idx, final=complete,
+                                        count_round=False)
 
     def _send_frame_ack(self, idx, decoded):
         if not decoded:
@@ -557,8 +586,16 @@ class Gateway:
                 continue
             except OSError:
                 break
+            hb = parse_fb_heartbeat(data)
+            if hb is not None:
+                self.fb_receiver.heartbeat(hb)
+                self.stats["fb_heartbeats"] += 1
+                continue
             evt = parse_fb_event(data)
             if evt is None:
+                continue
+            if not self.fb_receiver.feed(evt):
+                self.stats["fb_dropped"] += 1
                 continue
             tag = int(evt["tag"])
             direction = int(evt["dir"])
@@ -587,9 +624,22 @@ class Gateway:
                            "acked": evt["acked"], "retry": evt["retry"]})
 
     # ---- main ----------------------------------------------------------
+    def _check_model(self):
+        """Warn early when --model does not match the served model name."""
+        try:
+            resp = requests.get(self.args.vllm.rstrip("/") + "/v1/models",
+                                timeout=2)
+            ids = [m.get("id") for m in (resp.json().get("data") or [])]
+            if ids and self.args.model not in ids:
+                print(f"WARNING: --model {self.args.model!r} not served; "
+                      f"available={ids}", flush=True)
+        except Exception as exc:
+            print(f"model check skipped: {exc}", flush=True)
+
     def run(self):
         print(f"gateway on {self.args.iface} {self.args.src_mac} -> "
               f"{self.args.laptop_mac}, vLLM {self.args.vllm}", flush=True)
+        self._check_model()
         while not self.stop:
             try:
                 raw = self.sock.recv(4096)
@@ -614,6 +664,8 @@ class Gateway:
                         self._on_question(p)
                     elif t == "ack":
                         self._on_ack(p)
+                    elif t == "video_ack_req":
+                        self._on_video_ack_req(p)
             self.buf.tick()
 
 
@@ -623,7 +675,7 @@ def main():
     ap.add_argument("--src-mac", default="4c:bb:47:4c:5f:34")
     ap.add_argument("--laptop-mac", default="40:c2:ba:52:70:95")
     ap.add_argument("--port", type=int, default=9999)
-    ap.add_argument("--model", default="qwen2.5-vl-3b-instruct")
+    ap.add_argument("--model", default="Qwen/Qwen3-VL-2B-Instruct")
     ap.add_argument("--vllm", default="http://127.0.0.1:8000")
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--jpeg-quality", type=int, default=85,
@@ -642,6 +694,9 @@ def main():
                          "vLLM prefix-cache reuse between experiment arms")
     ap.add_argument("--http-timeout", type=float, default=120.0)
     ap.add_argument("--rto-ms", type=float, default=300.0)
+    ap.add_argument("--video-ack-drop-first", type=int, default=0,
+                    help="test-only: drop the first K scheduled video "
+                         "bitmaps per frame to exercise the client PTO")
     ap.add_argument("--mac-feedback", dest="mac_feedback",
                     action="store_true", default=True,
                     help="use OW1/OW2 MAC ACK/drop events for immediate answer RTX")

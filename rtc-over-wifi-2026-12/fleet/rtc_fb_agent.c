@@ -13,12 +13,14 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <net/if.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -100,6 +102,24 @@ struct __attribute__((packed)) rtc_fb_evt {
     uint8_t tid;
     uint16_t rate;
     uint16_t reserved;
+    uint32_t seq;       /* v2: per-agent monotonic event sequence */
+    uint32_t agent_id;  /* v2: role<<16 | ifindex, or --id */
+};
+
+#define HB_MAGIC 0x48435452u /* 'RTCH' */
+struct __attribute__((packed)) rtc_fb_hb {
+    uint32_t magic;
+    uint16_t ver;
+    uint16_t len;
+    uint32_t agent_id;
+    uint32_t seq;
+    uint32_t enq;
+    uint32_t deq;
+    uint32_t ack_ok;
+    uint32_t ack_fail;
+    uint32_t dropped;
+    uint32_t orphan;
+    uint64_t t_mono;
 };
 
 #define HSZ 1024
@@ -112,6 +132,10 @@ static struct hent ht[HSZ];
 
 static volatile sig_atomic_t stop;
 
+static uint32_t g_seq;
+static uint32_t g_agent_id;
+static uint32_t g_enq, g_deq, g_ack_ok, g_ack_fail, g_dropped, g_orphan;
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -123,6 +147,49 @@ static unsigned long long now_ns(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (unsigned long long)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+}
+
+static void send_hb(int sock, struct sockaddr_in *sa, struct sockaddr_in *sa2,
+                    int has2)
+{
+    struct rtc_fb_hb hb;
+
+    memset(&hb, 0, sizeof(hb));
+    hb.magic = HB_MAGIC;
+    hb.ver = 2;
+    hb.len = sizeof(hb);
+    hb.agent_id = g_agent_id;
+    hb.seq = g_seq;
+    hb.enq = g_enq;
+    hb.deq = g_deq;
+    hb.ack_ok = g_ack_ok;
+    hb.ack_fail = g_ack_fail;
+    hb.dropped = g_dropped;
+    hb.orphan = g_orphan;
+    hb.t_mono = now_ns();
+    sendto(sock, &hb, sizeof(hb), 0, (struct sockaddr *)sa, sizeof(*sa));
+    if (has2)
+        sendto(sock, &hb, sizeof(hb), 0, (struct sockaddr *)sa2, sizeof(*sa2));
+}
+
+static int g_hb_ms;
+static int g_hb_sock;
+static int g_hb_has2;
+static struct sockaddr_in g_hb_sa, g_hb_sa2;
+
+static void *hb_thread(void *arg)
+{
+    (void)arg;
+    while (!stop) {
+        struct timespec ts;
+        ts.tv_sec = g_hb_ms / 1000;
+        ts.tv_nsec = (long)(g_hb_ms % 1000) * 1000000L;
+        nanosleep(&ts, NULL);
+        if (stop)
+            break;
+        send_hb(g_hb_sock, &g_hb_sa, &g_hb_sa2, g_hb_has2);
+    }
+    return NULL;
 }
 
 static unsigned hash64(unsigned long long x)
@@ -185,6 +252,8 @@ int main(int argc, char **argv)
     int filter1 = FILTER_ALL, filter2 = FILTER_ALL;
     int role = ROLE_UNKNOWN;
     unsigned int ifindex = 0;
+    unsigned int agent_id_arg = 0;
+    int heartbeat_ms = 500;
     int sock;
     int has2 = 0;
     FILE *fp;
@@ -206,6 +275,10 @@ int main(int argc, char **argv)
             role = parse_role(argv[++i]);
         } else if (!strcmp(argv[i], "--iface") && i + 1 < argc) {
             iface = argv[++i];
+        } else if (!strcmp(argv[i], "--heartbeat-ms") && i + 1 < argc) {
+            heartbeat_ms = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--id") && i + 1 < argc) {
+            agent_id_arg = (unsigned int)strtoul(argv[++i], NULL, 0);
         } else if (!strcmp(argv[i], "--verbose")) {
             verbose = 1;
         } else {
@@ -213,7 +286,8 @@ int main(int argc, char **argv)
                     "usage: %s [--dest ip:port] [--dest2 ip:port] "
                     "[--role ow3|ow1_5g|ow2_ap] [--iface ifname] "
                     "[--filter1 all|video|q|ans|ctrl] "
-                    "[--filter2 all|video|q|ans|ctrl] [--verbose]\n", argv[0]);
+                    "[--filter2 all|video|q|ans|ctrl] "
+                    "[--heartbeat-ms N] [--id N] [--verbose]\n", argv[0]);
             return 2;
         }
     }
@@ -258,6 +332,9 @@ int main(int argc, char **argv)
                     iface, strerror(errno));
     }
 
+    g_agent_id = agent_id_arg ? agent_id_arg
+                              : (((uint32_t)role << 16) | (ifindex & 0xffffu));
+
     fp = fopen(TRACE_PIPE, "r");
     if (!fp) {
         perror(TRACE_PIPE);
@@ -270,11 +347,23 @@ int main(int argc, char **argv)
     fprintf(stderr, "rtc_fb_agent: %s -> %s%s%s\n", TRACE_PIPE, dest,
             dest2 ? " + " : "", dest2 ? dest2 : "");
 
+    if (heartbeat_ms > 0) {
+        g_hb_ms = heartbeat_ms;
+        g_hb_sock = sock;
+        g_hb_has2 = has2;
+        g_hb_sa = sa;
+        g_hb_sa2 = sa2;
+        pthread_t hbt;
+        if (pthread_create(&hbt, NULL, hb_thread, NULL) == 0)
+            pthread_detach(hbt);
+    }
+
     while (!stop && fgets(line, sizeof(line), fp)) {
         unsigned long long dir, stage, dscp, len, skb, ts, acked, retry;
         unsigned long long tag, dropped, ts_real;
         unsigned long long tid = 0, rate = 0;
         struct rtc_fb_evt ev;
+
 
         if (!strstr(line, "wifi_dscp:"))
             continue;
@@ -304,6 +393,7 @@ int main(int argc, char **argv)
             } else {
                 /* ACK for a frame we never saw at ENQ (SSH/IP traffic).
                  * Forwarding it with tag=0 would poison the state machine. */
+                ++g_orphan;
                 if (verbose)
                     fprintf(stderr, "ACK orphan skb=%llx\n", skb);
                 continue;
@@ -312,7 +402,7 @@ int main(int argc, char **argv)
 
         memset(&ev, 0, sizeof(ev));
         ev.magic = MAGIC;
-        ev.ver = VER;
+        ev.ver = 2;
         ev.len = sizeof(ev);
         ev.t_mono_ns = ts;
         ev.t_real_ns = ts_real;
@@ -327,6 +417,21 @@ int main(int argc, char **argv)
         ev.tid = (uint8_t)tid;
         ev.rate = (uint16_t)rate;
         ev.reserved = (uint16_t)role;
+        ev.seq = ++g_seq;
+        ev.agent_id = g_agent_id;
+
+        if (stage == 0) {
+            ++g_enq;
+        } else if (stage == 1) {
+            ++g_deq;
+        } else if (stage == 2) {
+            if (acked)
+                ++g_ack_ok;
+            else
+                ++g_ack_fail;
+            if (dropped)
+                ++g_dropped;
+        }
 
         if (verbose)
             fprintf(stderr,
