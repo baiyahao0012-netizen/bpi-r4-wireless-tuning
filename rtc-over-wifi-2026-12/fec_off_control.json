@@ -1,0 +1,161 @@
+{
+  "label": "fec_off_control",
+  "video": "D:\\Download\\dataset_ref\\video.mp4",
+  "video_retx": true,
+  "fec": false,
+  "vid_payload": 1400,
+  "obss_expected": null,
+  "source_fps": 25.0,
+  "source_w": 1280,
+  "source_h": 720,
+  "dataset_questions": 1,
+  "final_fps": 25.0,
+  "final_target_kbps": 6000,
+  "video_codec": "h264",
+  "h264_gop": 25,
+  "stats": {
+    "frames": 301,
+    "frags": 6642,
+    "questions": 1,
+    "answers": 1,
+    "ttft": [
+      784.6862
+    ],
+    "itl": [],
+    "video_retx_frags": 59,
+    "video_frames_acked": 243,
+    "video_frames_dropped": 58,
+    "video_bytes": 9073180,
+    "video_frame_acks": 237,
+    "video_fec_pkts": 0,
+    "video_mac_acked": 0,
+    "video_mac_failed": 0,
+    "video_mac_dropped": 0,
+    "video_mac_retx_frags": 0,
+    "answered": 1,
+    "correct": 0,
+    "format_ok": 0,
+    "answers_final": [
+      {
+        "qid": 1,
+        "question_id": "Real-Time Visual Understanding_sample_1_1",
+        "ground_truth": "C",
+        "answer": null,
+        "correct": false,
+        "ttft_ms": 784.7,
+        "chunks": 1,
+        "frame_idx": 64
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "t": 1.03,
+      "fps": 26,
+      "kbps": 6578.0,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 2.03,
+      "fps": 25,
+      "kbps": 6116.4,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 3.01,
+      "fps": 25,
+      "kbps": 6034.1,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 4.05,
+      "fps": 25,
+      "kbps": 6471.2,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 5.03,
+      "fps": 25,
+      "kbps": 5920.0,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 6.03,
+      "fps": 25,
+      "kbps": 5406.4,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 7.03,
+      "fps": 25,
+      "kbps": 4882.5,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 8.01,
+      "fps": 25,
+      "kbps": 6946.3,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 9.03,
+      "fps": 25,
+      "kbps": 6306.6,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 10.03,
+      "fps": 25,
+      "kbps": 5768.4,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 11.03,
+      "fps": 25,
+      "kbps": 5944.9,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    },
+    {
+      "t": 12.03,
+      "fps": 25,
+      "kbps": 6210.6,
+      "target_kbps": 6000,
+      "fec_group": 28,
+      "fec_rate": 0.0,
+      "fec_count": 0
+    }
+  ]
+}

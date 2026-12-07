@@ -1,0 +1,150 @@
+# 03 代码指南
+
+**最后更新：2026-12-07**
+
+所有路径相对于仓库根目录 `D:\Desktop\RTC over Wi-Fi`。
+
+## 1. 文件总表
+
+| 文件 | 作用 |
+|---|---|
+| `fleet/rtc_proto.py` | RTC-over-MAC 协议、EtherType、tag、视频/问题/回答/ACK/FEC/组位图/FrameAck |
+| `fleet/rtc_camera_client.py` | 笔记本客户端：编码、分片、FEC、发送、ACK、重传、动态/固定 FEC |
+| `fleet/rtc_gateway_orin.py` | Orin 网关：重组、FEC 恢复、H.264 解码、vLLM、回答可靠发送 |
+| `fleet/reliable.py` | 回答 chunk 的 `ReliableBuffer`：应用 ACK/RTO、MAC ENQ/DEQ/ACK 抑制/触发 |
+| `fleet/rtc_state.py` | 问题/文本的 `ReliableSender` 两级 ACK 状态机、`DedupWindow` |
+| `fleet/webrtc_fec_table.py` | 仿真 `FEC_ARRAY`/`ADJUST_RTT` 与 `fec_rate()` |
+| `fleet/rtc_fb_agent.c` | OW1/OW3/OW2 的 `wifi_dscp` trace_pipe → UDP agent |
+| `fleet/rtc_fb_events.py` | 44 B 事件统一解析、role/stage 常量 |
+| `fleet/rtc_fb_listen.py` | 事件监听/打印，支持 `--role` |
+| `fleet/apply_rtc_feedback.py` | mac80211 `wifi_dscp` 的 RTC EtherType/tag/dropped/ts_real 补丁脚本 |
+| `fleet/make_rtc_patch.py` | 从 `.rtc_bak` 生成 mac80211 patch（构建清理后缺 patch 时用） |
+| `fleet/tcp_camera_client.py` / `tcp_gateway_orin.py` | TCP/WebSocket 对照 |
+| `fleet/udp_camera_client.py` / `udp_gateway_orin.py` | UDP 视频 + TCP/WS 文本对照（纯 UDP best-effort） |
+| `fleet/obss_flows.py` | 9 类 OBSS 背景、4 STA、启动/停止/状态/CCA、OW1 策略路由 |
+| `fleet/obss_tools.c` | `udp_rate`/`tcp_rate`/`tcp_sink` 的 C 源码（aarch64 静态编译） |
+| `fleet/laptop_obss_sta.py` | 笔记本 USB 第 4 个 OBSS STA 的 DL/UL |
+| `fleet/ow1_obss_policy.sh` | OW1 `.150/.154/.157` 源地址策略路由 |
+| `fleet/ow3_edca.sh` | OW3 `lan2` 入口 tc/skbedit EDCA 映射 |
+| `fleet/ow3_main_rate.sh` | OW3 主链路固定 EHT MCS9 |
+| `fleet/sim_metrics.py` | 从客户端 JSON + 网关 ledger 计算仿真口径指标 |
+| `fleet/mac_probe.py` | OW2/OW3/OW4 MAC retry/CCA 采样 |
+| `fleet/run_matrix.py`, `analyze_*`, `report_matrix.py` | 矩阵运行/分析 |
+| `fleet/test_*.py` | 离线单元测试 |
+| `probe/l2echo.py`, `probe/l2ping_win.py` | 原始 L2 探测 |
+| `docs/` | 交付文档与实验记录 |
+
+## 2. 客户端 `CameraClient`
+
+`fleet/rtc_camera_client.py`：
+
+- `CameraClient.__init__(args)`：选择网卡、打开视频、初始化编码器、FEC 参数、UDP 事件 socket、`AsyncSniffer`、`L2socket`。
+- `_send_frame(bgr)`：H.264 编码 → AU → `P.VID_PAYLOAD` 分片 → `P.video_frag()` → `self.tx.send()`；然后按组生成 FEC：
+  - 动态：`group_size=min(total,28)`，`WF.fec_rate()`；
+  - 固定：`--fixed-fec`，`group_size=min(total,10)`，`count=1`；
+  - 同一 XOR 的 `count` 个副本。
+- `_on_answer(pkt)`：Scapy 回调，解析 `0x88B6`/`0x88B7`；`video_ack` → `_on_video_ack`；`frame_ack` → 标记完成；`answer` → 去重、ACK、TTFT/ITL、最终答案。
+- `_on_video_ack(p)`：应用位图缺失分片；`video_rto_ms`/`video_max_rounds`/`video_deadline_ms`；组 RTX。
+- `_handle_video_mac_event(evt)`：OW3 `stage=2`、`acked=0/dropped=1` 时立即补发该分片；`acked=1` 记录 MAC ACK；每片最多 `video_max_rounds`。
+- `_drain_events()`：视频事件（tag class 0）→ `_handle_video_mac_event`；问题事件（0x40000000）→ `qsender.on_event`。
+- `_ask(text, meta)`：问题分片/tag，`qsender.send`，保存 `qframes`；`_run_dataset` 按 `time_stamp` 提问。
+- `_ack(qid)`：累计 ACK + 32-bit bitmap `0x88B8`。
+- `_run_dataset`：按源 FPS 播放视频，`--duration`、`--max-questions`；`self.fps=source_fps`。
+- `_shutdown`：输出 JSON：`frames/frags/video_retx_frags/video_frames_acked/dropped/video_fec_pkts/ttft/itl/answers_final/timeline`。
+
+关键参数：
+
+- `--video`, `--questions`, `--sample`, `--max-questions`, `--duration`, `--no-preview`
+- `--target-bitrate 6000`, `--gop`, `--video-deadline-ms 100`
+- `--video-rto-ms 0`, `--video-max-rounds 3`, `--video-group-rtx`
+- `--fec`/`--no-fec`, `--fixed-fec --fixed-fec-group 10 --fixed-fec-count 1`
+- `--mac-feedback`/`--no-mac-feedback`, `--vid-payload 1400`
+
+## 3. 网关 `Gateway`
+
+`fleet/rtc_gateway_orin.py`：
+
+- `Gateway.__init__`：AF_PACKET `eno1`、`ReliableBuffer`、UDP 9999、vLLM 参数。
+- `_on_video(p)`：按 `frame_idx` 重组，`parts`/`fec`；`_try_fec_locked`；完整后 `_finish_frame_locked`。
+- `_on_fec(p)`：按 `(frame_idx,group_idx)` 存 FEC；`_try_fec_locked`。
+- `_try_fec_locked(idx)`：只处理组内**恰好 1 个缺失**：parity XOR 已收分片，恢复。
+- `_finish_frame_locked(idx)`：拼接 AU、`_decode_au`、`FrameAck`、记录 `latency_ms`/`fec_recovered`。
+- `_send_video_ack_locked` / `_send_frame_ack`：0x88B7 组位图/帧确认；40 ms 定时器。
+- `_on_question(p)`：取 `answer_frames` 或最新解码帧；`_stream_vllm`。
+- `_stream_vllm(qid,...)`: HTTP stream `data:` chunk，`P.answer`，`self.buf.add(qid,seq,frame)`；非 200 时打印 `vLLM HTTP ...` 并返回。
+- `_on_ack(p)`：`self.buf.on_ack(qid,cum,bitmap)`。
+- `_on_ap_mac_event(evt)`：仅 answer tag 0x80000000；ENQ→`on_mac_enq`，DEQ→`on_mac_deq`，ACK 成功→`on_mac_ack(True)`，失败/drop→`retry_now`；记录 `queue_ms`/`ack_ms`。
+- `_udp_loop`：解析事件；role=OW2_AP 走 AP 处理；role=OW1_5G/0 保持 5G 逻辑；RX answer 事件记录。
+- `run`：主循环 `sock.recv` + `buf.tick()`。
+
+## 4. `ReliableBuffer`
+
+`fleet/reliable.py`：
+
+- `add(qid,seq,frame)`：先存后发，depth 淘汰。
+- `_send(key)`：发送，重置 MAC 状态。
+- `on_ack(qid,cum,bitmap)`：应用 ACK 删除。
+- `on_mac_enq(key)`：AP 已入队，`mac_pending=True`，短 RTO 暂停。
+- `on_mac_deq(key)`：记录 `mac_deq_t`，仍等 ACK。
+- `on_mac_ack(key,acked)`：成功设 `mac_acked`/`mac_ack_t`，清 pending；失败 `retry_now`。
+- `tick()`：应用 RTO；MAC pending 时等 `mac_rto`；MAC ACK 后等 `mac_rto` 再兜底；`max_sends` 过期。
+- `mac_rto` 默认 `2×rto`（300 ms → 600 ms）。
+
+## 5. 事件协议
+
+`fleet/rtc_fb_agent.c` 写 44 B：
+
+```text
+magic 'RTCF' | ver | len | t_mono | t_real | tag | ifindex |
+frame_len | dir | stage | acked | dropped | retry | tid | rate | role
+```
+
+- `dir=0` TX，`dir=1` RX；`stage=0/1/2/3` = ENQ/DEQ/ACK/RX；
+- `role=1 ow3`、`2 ow1_5g`、`3 ow2_ap`；
+- `rtc_fb_events.parse()` 解析；旧 agent `role=0` 兼容。
+
+## 6. FEC 公式
+
+`fleet/webrtc_fec_table.py`：
+
+```python
+loss_index = int(loss/0.01 + 0.5)
+g = round((group_size-5)/5)*5 + 5
+index = loss_index*319 + group_index*29 + bitrate_index
+rate = FEC_ARRAY[index] / g
+rate *= ADJUST_RTT[rtt_ms]/100
+return min(max(rate,0),1)
+```
+
+当前客户端动态模式 `count = round(group*rate)`；固定模式 `count=1, group=10`。接收端每组只能补 1 个缺片。
+
+## 7. 关键调用链
+
+### 视频
+
+`_run_dataset` → `_send_frame` → `P.video_frag` / `P.fec_packet` → `self.tx.send`
+→ OW3 `lan2` tc → 2.4G → OW2/OW1 → Orin
+→ `Gateway.run` → `_on_video` → `_try_fec_locked` → `_finish_frame_locked`
+→ `_send_video_ack_locked` / `_send_frame_ack` → 客户端 `_on_answer` → `_on_video_ack`.
+
+### 文本
+
+`_ask` → `P.question` → `qsender.send` → 发送
+→ `Gateway._on_question` → `_stream_vllm` → `buf.add` → `P.answer` → 客户端 `_on_answer` → `_ack`
+→ `Gateway._on_ack` → `buf.on_ack`；AP 反馈进 `_on_ap_mac_event`.
+
+### 反馈
+
+OW3/OW2 trace_pipe → `rtc_fb_agent` → UDP → `rtc_camera_client._udp_loop` 或 `Gateway._udp_loop` → 状态机.
+
+## 8. 测试
+
+```sh
+python fleet/test_rtc_state.py
+python fleet/test_fec.py
+python fleet/test_ap_feedback.py
+python fleet/test_video_mac_feedback.py
+python fleet/test_fb_events.py
+```
+
+状态（2026-12-07）：全部通过（7/4/5/5/2；具体见 [06_experiment_results.md](06_experiment_results.md)）。测试是离线单元测试，不等于真机验证。
