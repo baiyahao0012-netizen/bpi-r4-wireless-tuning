@@ -1,5 +1,7 @@
 # EXP-2026-12-01-KERNEL：OW3/OW1 wifi_dscp RTC 扩展与移植
 
+> **拓扑标签：T1 两跳（OW3→OW2 2.4G，OW2→OW1 5G）。** 本实验验证的是内核 tracepoint 能力，不是 T2 单跳数据路径。OW1 5G ACK 在 T1 是回答下行第一跳，不是末跳。详见 [../11_topology_correction.md](../11_topology_correction.md)。
+
 ## 1. 实验目的
 
 让 OW3（终端 STA）和 OW1（5G AP）能输出 RTC 帧的逐帧 ENQ/DEQ/ACK/RX 事件，并带上 32-bit tag、dropped、retry、ts_real，供应用层重传状态机使用。

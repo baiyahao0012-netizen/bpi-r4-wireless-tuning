@@ -1,5 +1,7 @@
 # dev_l2 仿真 vs 实测对齐分析（2026-12-03）
 
+> **历史文档，拓扑已过时。** 本文中的“当前实测”指 2026-12-03 的两级 AP/relay 或 OW3 STA2 有线状态；2026-12-07 归档数据是 T1 两跳，当前 T2 是单跳。不要把本文的“当前”当 T2。详见 [11_topology_correction.md](11_topology_correction.md)。
+
 > **2026-12-03 范围修正（硬件 demo）**：§1.7 的
 > `GameServer::WifiAwareGcc` 只是仿真参考，**不在硬件 demo 实现**。
 > 当前硬件只做重传机制，视频固定 25 fps / 6 Mbps / 1280×720；

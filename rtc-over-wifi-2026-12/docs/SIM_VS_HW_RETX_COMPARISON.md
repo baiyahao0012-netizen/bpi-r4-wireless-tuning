@@ -1,5 +1,7 @@
 # 仿真测试方法 vs 硬件实测（重传机制）
 
+> **历史文档，拓扑已过时。** 本文中的 ch6/单跳描述不是 2026-12-07 的 T1/T2；当前 T2 是 2.4G ch11 单跳 + OW2 lan2 有线回 OW1。详见 [11_topology_correction.md](11_topology_correction.md)。
+
 > 目的：按仿真 `dev_l2` 的 VLM 测试方法和 `dataset_ref/sample_1` 数据跑硬件，
 > 再把实测结果与仿真报告中的 RTC-over-MAC 结果对比。
 >

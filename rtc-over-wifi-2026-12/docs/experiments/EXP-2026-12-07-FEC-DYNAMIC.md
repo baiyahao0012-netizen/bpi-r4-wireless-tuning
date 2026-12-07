@@ -1,5 +1,7 @@
 # EXP-2026-12-07-FEC-DYNAMIC：动态 FEC 自激复测
 
+> **拓扑标签：T1 两跳历史，不是 T2 单跳。** 本实验在 `OW3→OW2 2.4G，OW2→OW1 5G` 上完成；OW2 `lan3` 未接。机制结论可保留，具体数字需在 T2 复测。详见 [../11_topology_correction.md](../11_topology_correction.md)。
+
 ## 1. 目的
 
 复测仿真完整 `WebRTCAdaptivePolicy` 动态 FEC 在真机 2.4G/1500B/100 ms 下是否仍自激。
@@ -10,7 +12,7 @@
 
 ## 3. 拓扑
 
-笔记本—OW3 2.4G—OW2—5G—OW1—Orin；未启动 9 类 OBSS 背景流；固定 10+1 对照另见 EXP-FIXED。
+**T1 两跳**：笔记本—OW3 2.4G—OW2—5G—OW1—Orin；OW2 `lan3` 未接；未启动 9 类 OBSS 背景流；固定 10+1 对照另见 EXP-FIXED。
 
 ## 4. 设备/配置
 

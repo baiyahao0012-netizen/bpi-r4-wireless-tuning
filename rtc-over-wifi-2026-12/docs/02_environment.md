@@ -24,11 +24,27 @@
 | OW1 | OpenWrt 24.10 / 6.6.73 合并内核 | 同 OW3 的合并模块 | `192.168.240.11` |
 | OW4 | OpenWrt 24.10 / MT7996 | 2.4G OBSS AP | `192.168.2.1` |
 
-- OW3 2.4G STA：`phy0.0-sta0`，`RTC-LINK-24` ch11 / 20 MHz / EHT20。
-- OW2 2.4G AP：`phy0.0-ap0`，`RTC-LINK-24`；5G STA：`phy0.1-sta0` 到 OW1 `RTC-LINK-5G` ch36/80。
-- OW1：`br-lan .11`、5G AP、`lan3` 接 Orin；3 个可用 OBSS STA vif `.150/.154/.157`。
-- OW4：`OBSS-LOAD` ch11/EHT20；笔记本 USB 为第 4 个 OBSS STA。
+**T2 当前实测端口/载波（2026-12-07 纠错）：**
 
+| 设备 | 端口/接口 | 实测 | 说明 |
+|---|---|---|---|
+| OW3 | `lan2` | carrier 1，1000 Mbps | 接笔记本 |
+| OW3 | `phy0.0-sta0` | `RTC-LINK-24`，ch11/20 MHz/EHT20 | 唯一 RTC 无线跳 |
+| OW2 | `lan2` | carrier 1，1000 Mbps | 接 OW1 `lan2` |
+| OW2 | `lan3` | carrier 0，speed -1 | 未接 |
+| OW2 | `phy0.0-ap0` | `RTC-LINK-24`，ch11/EHT20 | 2.4G AP |
+| OW2 | `phy0.1-sta0` | `RTC-LINK-5G`，ch36/80 MHz；**无 master、无 IP** | 仅关联，未桥接，不承载 RTC 数据 |
+| OW1 | `lan2` | carrier 1，1000 Mbps | 接 OW2 `lan2` |
+| OW1 | `lan3` | carrier 1，1000 Mbps | 接 Orin `eno1` |
+| OW1 | `phy0.1-ap0` | `RTC-LINK-5G`，ch36/80 MHz | 仍开着，但 T2 不承载 RTC 数据 |
+| OW1 | `phy0.0-sta0/4/7` | `OBSS-LOAD`，ch11；`.150/.154/.157` | 3 个实际使用的 OBSS STA，不在 `br-lan` |
+| OW4 | `lan3` | carrier 0 | 未接 OW1；只做空口 OBSS |
+| OW4 | `phy0.0-ap0` | `OBSS-LOAD`，ch11/EHT20；AP `192.168.2.1` | 管理 `br-lan` 是 `192.168.1.1` |
+| Orin | `eno1` | 1000 Mbps full，`192.168.240.20/24` | RTC 数据面 |
+| Orin | `wlP1p1s0` | `192.168.3.203/24` | 管理入口 |
+
+> **拓扑纠错**：归档的 2026-12-07 30 s/500 s/100 题数据是在 **T1 两跳**（OW3→OW2 2.4G，OW2→OW1 5G，OW2 `lan3` 未接）上跑的；审计时 OW1 `lan2` 还接过 OW4 `lan3`。T1 不是 T2 单跳，不能把上面的 T2 端口表套到归档数据上。详见 [11_topology_correction.md](11_topology_correction.md)。
+>
 > OW4 历史文档写 ch6；2026-12-07 实测为 **ch11**（与 OW2 同信道），以实测为准。
 
 ## 3. Orin
@@ -85,7 +101,7 @@ PYTHONPATH=/tmp/rtc_demo/pyav_pkgs:/tmp/rtc_demo \
 aarch64-openwrt-linux-musl-gcc -O2 -static -o rtc_fb_agent fleet/rtc_fb_agent.c
 ```
 
-部署/启动见 [OW2_AP_FEEDBACK.md](OW2_AP_FEEDBACK.md)；`fleet/start_fb_agent.sh` 可启停。
+部署/启动见 [OW2_AP_FEEDBACK.md](OW2_AP_FEEDBACK.md)；`fleet/start_fb_agent.sh` 可启停。**OW2 反馈尚未真机部署；归档 2026-12-07 长跑 `video_mac_*=0`，OW3/OW2 MAC 事件没有实际进入长跑结果。**
 
 ### 4.3 OBSS 工具
 

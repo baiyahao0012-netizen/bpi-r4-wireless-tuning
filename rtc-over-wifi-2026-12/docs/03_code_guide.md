@@ -2,7 +2,7 @@
 
 **最后更新：2026-12-07**
 
-所有路径相对于仓库根目录 `D:\Desktop\RTC over Wi-Fi`。
+所有路径相对于归档根目录 `D:\Desktop\AI 辅助对话\rtc-over-wifi-2026-12`；原始工作区 `D:\Desktop\RTC over Wi-Fi` 不是 Git 交付源。
 
 ## 1. 文件总表
 
@@ -59,6 +59,7 @@
 - `--video-rto-ms 0`, `--video-max-rounds 3`, `--video-group-rtx`
 - `--fec`/`--no-fec`, `--fixed-fec --fixed-fec-group 10 --fixed-fec-count 1`
 - `--mac-feedback`/`--no-mac-feedback`, `--vid-payload 1400`
+- `--iface` 是**笔记本有线口**（RTC 帧先到 OW3），不是笔记本 Wi-Fi 网卡；T2 中 OW3 的 2.4G STA 才是唯一无线发送端。
 
 ## 3. 网关 `Gateway`
 
@@ -73,8 +74,8 @@
 - `_on_question(p)`：取 `answer_frames` 或最新解码帧；`_stream_vllm`。
 - `_stream_vllm(qid,...)`: HTTP stream `data:` chunk，`P.answer`，`self.buf.add(qid,seq,frame)`；非 200 时打印 `vLLM HTTP ...` 并返回。
 - `_on_ack(p)`：`self.buf.on_ack(qid,cum,bitmap)`。
-- `_on_ap_mac_event(evt)`：仅 answer tag 0x80000000；ENQ→`on_mac_enq`，DEQ→`on_mac_deq`，ACK 成功→`on_mac_ack(True)`，失败/drop→`retry_now`；记录 `queue_ms`/`ack_ms`。
-- `_udp_loop`：解析事件；role=OW2_AP 走 AP 处理；role=OW1_5G/0 保持 5G 逻辑；RX answer 事件记录。
+- `_on_ap_mac_event(evt)`：仅 answer tag 0x80000000；ENQ→`on_mac_enq`，DEQ→`on_mac_deq`，ACK 成功→`on_mac_ack(True)`，失败/drop→`retry_now`；记录 `queue_ms`/`ack_ms`。**注意**：注释里的“AP ACK = last Wi-Fi hop”只对 OW2 2.4G AP 成立；OW1 5G AP 在 T1 只是第一跳，在 T2 不在数据路径。
+- `_udp_loop`：解析事件；role=OW2_AP 走 AP 处理；role=OW1_5G/0 保持 5G 逻辑；RX answer 事件记录。归档长跑没有 `ap_mac`/`mac5g` 事件，说明该路径未实际生效。
 - `run`：主循环 `sock.recv` + `buf.tick()`。
 
 ## 4. `ReliableBuffer`
@@ -86,7 +87,7 @@
 - `on_ack(qid,cum,bitmap)`：应用 ACK 删除。
 - `on_mac_enq(key)`：AP 已入队，`mac_pending=True`，短 RTO 暂停。
 - `on_mac_deq(key)`：记录 `mac_deq_t`，仍等 ACK。
-- `on_mac_ack(key,acked)`：成功设 `mac_acked`/`mac_ack_t`，清 pending；失败 `retry_now`。
+- `on_mac_ack(key,acked)`：成功设 `mac_acked`/`mac_ack_t`，清 pending；失败 `retry_now`。**注意**：它不区分 hop；OW1 5G ACK 在 T1 只是第一跳，不能当末跳成功；T2 中 OW1 5G 不在数据路径。当前 `mac5g` 成功只计数、不调用它；未来接入时必须按 role/hop 区分。
 - `tick()`：应用 RTO；MAC pending 时等 `mac_rto`；MAC ACK 后等 `mac_rto` 再兜底；`max_sends` 过期。
 - `mac_rto` 默认 `2×rto`（300 ms → 600 ms）。
 
@@ -102,6 +103,7 @@ frame_len | dir | stage | acked | dropped | retry | tid | rate | role
 - `dir=0` TX，`dir=1` RX；`stage=0/1/2/3` = ENQ/DEQ/ACK/RX；
 - `role=1 ow3`、`2 ow1_5g`、`3 ow2_ap`；
 - `rtc_fb_events.parse()` 解析；旧 agent `role=0` 兼容。
+- **实况**：归档 2026-12-07 长跑 `obss003_full_100.json` 的 `video_mac_*` 全为 0，`full100_gw.jsonl` 无 `ap_mac`/`mac5g` 事件；说明 agent/快路径在长跑中没有实际生效。单元测试通过不等于真机链路生效。
 
 ## 6. FEC 公式
 
@@ -123,7 +125,9 @@ return min(max(rate,0),1)
 ### 视频
 
 `_run_dataset` → `_send_frame` → `P.video_frag` / `P.fec_packet` → `self.tx.send`
-→ OW3 `lan2` tc → 2.4G → OW2/OW1 → Orin
+→ OW3 `lan2` tc → 2.4G → OW2
+→ **T2：OW2 `lan2` 有线 → OW1 `lan2`→`lan3` → Orin**
+→ **T1：OW2 5G STA → OW1 5G AP → 有线 → Orin**
 → `Gateway.run` → `_on_video` → `_try_fec_locked` → `_finish_frame_locked`
 → `_send_video_ack_locked` / `_send_frame_ack` → 客户端 `_on_answer` → `_on_video_ack`.
 

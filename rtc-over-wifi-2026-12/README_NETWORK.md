@@ -1,10 +1,29 @@
 # RTC over MAC 新场景：三台 OpenWrt 链式组网
 
+> **重要纠错（2026-12-07）**：本文是 **2026-12-01 的建网记录**，描述的是 WDS/4addr、`LAN1`、ch6 的历史设计；它不是 2026-12-07 实验实际拓扑。实际端口/信道/数据路径以 [docs/11_topology_correction.md](docs/11_topology_correction.md) 为准。本文中的 `LAN1`、ch6、OW2 5G STA 回程等描述**不得直接用于当前 T2 单跳实验**。
+>
+> 当前 T2 实测（摘要）：笔记本—有线—OW3 `lan2`—2.4G ch11—OW2 `lan2` 有线—OW1 `lan2`/`lan3`—Orin；OW2 `lan3` 无载波、OW2 5G STA 未桥接、OW4 `lan3` 无载波。
+>
 > 配套文档：`D:\Desktop\AI 辅助对话\HANDOFF_RTC_OVER_MAC_20261130.md`
 >
-> 目标：`Orin ──有线── OW1 ──5G 无线── OW2 ──2.4G 无线── OW3 ──有线── 笔记本`
+> 历史目标：`Orin ──有线── OW1 ──5G 无线── OW2 ──2.4G 无线── OW3 ──有线── 笔记本`
 > OW2 只做二层透明桥；AP 的 MAC 队列/EDCA/A-MPDU 不做任何修改；
 > 先打通 L2（自定义 EtherType 能跨两跳），再做 `MAC vs UDP/IP vs TCP` 的收益验证。
+
+---
+
+## 0.0 2026-12-07 实测端口（以此为准，覆盖下文历史设计）
+
+| 设备 | 实际接线/接口 | 状态 |
+|---|---|---|
+| 笔记本 | 有线 `192.168.240.10` → OW3 `lan2` | 1 Gbps |
+| OW3 | `lan2` → 笔记本；`phy0.0-sta0` → OW2 2.4G AP | `lan2` carrier 1；2.4G `RTC-LINK-24` ch11 |
+| OW2 | `lan2` → OW1 `lan2`；`lan3` 未接；`phy0.1-sta0` 关联 OW1 5G AP 但未桥接 | `lan2` carrier 1；`lan3` carrier 0；5G STA 无 master/无 IP |
+| OW1 | `lan2` → OW2 `lan2`；`lan3` → Orin `eno1`；`lan1` 未接 | `lan2`/`lan3` carrier 1 |
+| OW4 | `lan3` 未接；`phy0.0-ap0` 做 `OBSS-LOAD` ch11 | `lan3` carrier 0；AP IP `192.168.2.1` |
+| Orin | `eno1` → OW1 `lan3`；`wlP1p1s0` 管理 | `eno1` 1 Gbps full，`.20` |
+
+**结论**：当前 T2 只有一段 RTC 无线（OW3→OW2 2.4G）；OW2 5G STA 不是数据回程；OW4 只做空口 OBSS。下文的 `LAN1`/ch6/WDS 是历史设计，不要照抄。
 
 ---
 
@@ -14,7 +33,7 @@
 
 图里笔记本写的是 **“STA（终端）”**，但它到 OW3 是 **网线**。这里的 STA 是**业务端点角色**，不是 Wi-Fi 关联。
 
-- **推荐（与图一致）**：笔记本网口 → **OW3 的 LAN1**。笔记本只插这一根线。
+- **历史设计（与图一致）**：笔记本网口 → **OW3 的 LAN1**。**2026-12-07 实测是 OW3 `lan2`**；见 §0.0。
 - 三台 OpenWrt 的 `br-lan` 通过 WDS/4addr 连成**同一个二层域**，管理地址同网段：
   `OW1 192.168.240.11 / OW2 .12 / OW3 .13 / 笔记本 .10 / Orin .20`。
 - 所以笔记本虽然只插 OW3，但 `ssh root@192.168.240.11`、`.12`、`.13` 都能直达，**不需要逐台插拔，也不需要逐台配 Wi-Fi**。
@@ -127,10 +146,12 @@ BPI-R4 PoE 的 radio 映射（本机实测）：
 
 ---
 
-## 1. 拓扑、角色、地址
+## 1. 拓扑、角色、地址（2026-12-01 历史设计）
+
+> 下面是历史 WDS/4addr 设计，**不是 2026-12-07 的 T2 实测**。当前端口见 §0.0 和 [docs/11_topology_correction.md](docs/11_topology_correction.md)。
 
 ```
-                      5 GHz, ch36, VHT80, WDS/4addr        2.4 GHz, ch6, HT20, WDS/4addr
+                      5 GHz, ch36, VHT80, WDS/4addr        2.4 GHz, ch6, HT20, WDS/4addr（历史；实测 ch11/EHT20）
  Orin .20 ──eth── OW1 .11  <========================>  OW2 .12  <====================>  OW3 .13 ──eth── 笔记本 .10
   算力/VLM          5G AP                                5G STA + 2.4G AP                2.4G STA          RTC 终端
                     br-lan                                 br-lan（纯二层桥）                br-lan
@@ -141,13 +162,13 @@ BPI-R4 PoE 的 radio 映射（本机实测）：
 | OW1 | 算力侧边缘桥 + 5G AP | `192.168.240.11/24` | LAN1 → Orin | 5G AP，SSID `RTC-LINK-5G` |
 | OW2 | 中间透明桥 | `192.168.240.12/24` | 不接（调试时可接 LAN1） | 5G STA 上行 + 2.4G AP 下行 |
 | OW3 | 终端侧边缘桥 + 2.4G STA | `192.168.240.13/24` | LAN1 → 笔记本 | 2.4G STA，SSID `RTC-LINK-24` |
-| 笔记本 | RTC 终端 + 控制机 | `192.168.240.10/24` | 网口 → OW3 LAN1 | 不参与数据链路 |
-| Orin | 算力/VLM 端点 | `192.168.240.20/24` | 网口 → OW1 LAN1 | 不参与数据链路 |
+| 笔记本 | RTC 终端 + 控制机 | `192.168.240.10/24` | 网口 → OW3 LAN1（历史；实测 `lan2`） | 不参与数据链路 |
+| Orin | 算力/VLM 端点 | `192.168.240.20/24` | 网口 → OW1 LAN1（历史；实测 `lan3`） | 不参与数据链路 |
 
-**端口约定**
+**端口约定（2026-12-01 历史设计，已过时）**
 
 - 每台 **WAN 不接**，也不要桥进 `br-lan`。
-- 每台用 **LAN1** 接本地设备；LAN2/LAN3 备用。
+- 历史设计用 **LAN1** 接本地设备；**2026-12-07 实测是 OW3 `lan2`、OW2 `lan2`、OW1 `lan2`/`lan3`**。以 §0.0 为准。
 - 三台 `br-lan` 同一网段，**全部关闭 DHCP**，全部静态地址。
 - 不做 NAT、不做路由、不做防火墙；OW2 只做二层转发。
 
@@ -167,9 +188,13 @@ BPI-R4 PoE 的 radio 映射（本机实测）：
 
 ---
 
-## 2. 物理接线与上电顺序
+## 2. 物理接线与上电顺序（2026-12-01 历史设计）
 
-### 最终形态
+> 本节是历史 WDS 接线/上电流程；当前 T2 端口见 §0.0，不要按本节 `LAN1` 直接接线。
+
+### 最终形态（2026-12-01 历史设计）
+
+> 实际 T2 是 `笔记本—OW3 lan2—2.4G—OW2 lan2—OW1 lan2/lan3—Orin`；下面是历史 WDS 设计，不要照抄。
 
 ```
 Orin ──网线── OW1 LAN1

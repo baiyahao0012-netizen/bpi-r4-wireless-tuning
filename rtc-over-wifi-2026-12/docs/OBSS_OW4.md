@@ -1,6 +1,8 @@
 # OW4 OBSS 干扰源配置与实测（2026-12-03）
 
-> **2026-12-03 拓扑更新**：OW3 的 STA2 网卡已改为有线接入 OW2 AP 的 LAN，2.4G 空口不再承载 RTC 数据；OW2 仍是 AP。当前 RTC 路径的无线段只有 OW2(5G STA) ↔ OW1(5G AP) ch36。OW4 的 2.4G OBSS 已不在 RTC 路径上；若要继续 OBSS，需要把干扰源放到 5G ch36。下文是 2.4G OBSS 的配置与实测记录。
+> **历史文档，拓扑已过时。** 本文写于 2026-12-03，描述的是当时的 OW3/OW2/OW1 接线与 ch6；2026-12-07 实际是 T1 两跳（ch11）或 T2 单跳（OW2 lan2 有线回 OW1）。不要按本文的 ch6/OW3 STA2 有线描述配置当前实验。详见 [11_topology_correction.md](11_topology_correction.md)。
+
+> **2026-12-03 拓扑更新（历史）**：当时记录 OW3 的 STA2 网卡改为有线接入 OW2 AP 的 LAN，2.4G 空口不再承载 RTC 数据；OW2 仍是 AP。该描述与 2026-12-07 的 T1（两跳无线）和 T2（单跳 2.4G）都不同，已过时。当前拓扑见 [11_topology_correction.md](11_topology_correction.md)。下文是 2.4G OBSS 的历史配置与实测记录。
 
 ## 1. 目的与拓扑
 

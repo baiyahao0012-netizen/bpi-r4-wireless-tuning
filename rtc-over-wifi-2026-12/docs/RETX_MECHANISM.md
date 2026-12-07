@@ -1,5 +1,7 @@
 # 重传机制（硬件 demo 当前范围）
 
+> **历史文档，拓扑已过时。** 本文中的 ch6、OW3 STA2 有线、OW2→OW1 路径是 2026-12-03 的历史描述；2026-12-07 数据是 T1 两跳，当前 T2 是单跳。不要按本文拓扑直接复现。详见 [11_topology_correction.md](11_topology_correction.md)。
+
 > 2026-12-03 范围修正：硬件 demo **暂不实现** `GameServer::WifiAwareGcc` 的
 > 调帧率/码率算法。当前只做传输层重传机制，视频固定 **25 fps / 6 Mbps /
 > 1280×720**，与 `traffic-l2-native.toml` 的固定基线对齐。

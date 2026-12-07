@@ -1,5 +1,7 @@
 # L2 RTC-over-MAC vs TCP/WebSocket × OBSS：最终实验报告
 
+> **历史报告（2026-12-04），拓扑待核实。** 本文不是 2026-12-07 的 T1/T2 结论；16.95 fps 等数字不能当 T2 单跳基线。引用前先看 [11_topology_correction.md](11_topology_correction.md)。
+
 日期：2026-12-04  
 主数据：100 题 / 500 s，2.4G ch11 / 20 MHz / EHT20，H.264 720p25 / 6 Mbps  
 最终 OBSS 档：**0.03×（9 类合计 1.485 Mbps）**
