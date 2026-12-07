@@ -524,4 +524,4 @@ iw dev phy0.1-sta0 link
 
 | 日期 | 变更 |
 |---|---|
-| 2026-12-07 | 新建本文件；确认 T2 单跳、T1 两跳、T0 目标；修正 00/01/02/03/04/05/06/07/08/09/10/README/README_NETWORK/experiments 的拓扑描述；新增 `docs/12_topology_correction_prompt.md` 和根目录 `AGENTS.md` |
+| 2026-12-07 | 新建本文件；确认 T2 单跳、T1 两跳、T0 目标；修正 00/01/02/03/04/05/06/07/08/09/10/README/README_NETWORK/experiments 的拓扑描述；新增 `docs/12_topology_correction_prompt.md` 和根目录 `AGENTS.md`；拓扑纠错 commit `bccf7ac` |

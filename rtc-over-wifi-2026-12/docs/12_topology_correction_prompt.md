@@ -21,8 +21,8 @@ Git 仓库：
 远程:     https://github.com/baiyahao0012-netizen/bpi-r4-wireless-tuning.git
 分支:     handoff/rtc-over-wifi-2026-12-07
 纠错前基线 commit: 3460c81
-本次拓扑纠错 commit: 以 `git log -1 --oneline` 为准；提交信息为
-                     `docs: correct network topology and update AI handoff`
+拓扑纠错 commit: bccf7ac（`docs: correct network topology and update AI handoff`）
+当前 HEAD: 以 `git log -1 --oneline` 为准（可能包含后续文档小修）
 是否已 push: 否
 ```
 
