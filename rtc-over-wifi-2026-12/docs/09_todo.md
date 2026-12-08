@@ -34,7 +34,11 @@
 
 - **状态：P0/P1 已实现；真实客户端 E2E 待做**
 - 已完成：PTO/bitmap-request、仅未 ACK 分片重传、每分片最小间隔、`ack_rounds` 修复；单测 9 项 + T2 合成快测通过。
-- 待做：真实笔记本客户端 30–60 s 正常/强制丢首图测试；再评估 100→150 ms 敏感性（仅研究，不混主结果）。
+- **2026-12-08 已完成（文本方向）**：OW2 mac80211 **500 ms TXQ 寿命** + `wifi_dscp dropped=1`
+  → agent → 网关 `retry_now` 真机闭环（53 drops / 49 立即重发，见
+  [experiments/EXP-2026-12-08-OW2-TXQ-500MS.md](experiments/EXP-2026-12-08-OW2-TXQ-500MS.md)）。
+- 待做：真实笔记本客户端 30–60 s 正常/强制丢首图测试；文本「丢弃反馈前不重发」半边
+  也需真实客户端 + 应用 ACK 的 E2E；再评估 100→150 ms 敏感性（仅研究，不混主结果）。
 
 ### P0-4 回答重复投递（9→18）
 
@@ -66,7 +70,8 @@
   `wifi_dscp` 可用，`rtc_fb_agent --role ow2_ap` 的 ENQ/DEQ/ACK 到达网关；
 - 验证：9 次回答发送 → `ap_mac_acked=18`（4addr 回声，见 P0-4），
   `queue_ms/ack_ms/retry` 正常；`fb_dropped=0`、心跳正常；
-- 注意：OW2 重启后 5G STA 会重新进 `br-lan`，必须再次 `brctl delif`；
+- 注意：**2026-12-08 已持久化**移除 5G STA 桥接（`uci delete wireless.rtc_sta5.network`），
+  重启后理论不再回桥，但仍要 `brctl show br-lan | grep phy0.1-sta0` 确认；
   NTP 默认关闭，时钟需同步（preflight 已检查）；
 - 未做 AP 调度；不能把 4addr 回声当协议重传计数。
 

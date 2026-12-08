@@ -77,6 +77,12 @@ RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集
   （备份已留存），`wifi_dscp` 可用；`rtc_fb_agent --role ow2_ap` 事件到达网关，
   `ap_mac_acked/queue_ms/ack_ms/retry` 正常。注意 4addr 回声使 9 次发送产生
   18 个 AP TX ACK（见问题 22/25）。
+- **OW2 500 ms TXQ 寿命（2026-12-08）**：自制 `mac80211.ko`（md5 `dc8663…`，
+  backports-6.12.6 + 354 + RTC 扩展 + 360 + 500 ms 补丁，vermagic 与 f452 一致）。
+  真机验证：拥塞下 53 个 `dropped=1`、网关 49 次 `retry_now` 立即重发；
+  `rtc_txq_lifetime_ms` 默认 500（0=关闭）。构建见
+  [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)，实验见
+  [EXP-2026-12-08-OW2-TXQ-500MS.md](experiments/EXP-2026-12-08-OW2-TXQ-500MS.md)。
 - 100/100 回答作为 T1 系统联调结果（53 正确、67 格式）。
 
 ### 已完成但尚未验证 / 口径受限
@@ -118,7 +124,7 @@ T2 当前：
 OW4 OBSS-LOAD 192.168.2.1；笔记本 USB 192.168.2.126
 ```
 
-- OW3/OW1 合并内核；OW2 官方不改；OW4 OBSS AP。
+- OW3/OW1 合并内核；OW2 为合并内核 + 2026-12-08 自制 `mac80211.ko`（500 ms TXQ 寿命）；OW4 OBSS AP。
 - Orin 有线 `.20` 的 SSH 在 2026-12-07 异常；从笔记本走 `ssh root@192.168.3.203`，网关用 `--iface eno1`。
 - vLLM：目标 `Qwen/Qwen3-VL-2B-Instruct`，`127.0.0.1:8000`；当前实测仍
   `qwen2.5-vl-3b-instruct`，切换前网关会告警。

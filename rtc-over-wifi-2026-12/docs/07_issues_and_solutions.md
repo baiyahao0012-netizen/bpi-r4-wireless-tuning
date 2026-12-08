@@ -276,3 +276,44 @@ TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适
 
 **AP↔算力平台假设**：OW2↔OW1↔Orin 为有线 1GbE，实测 0% 丢包、
 RTT 0.565–0.9 ms；分析上按**无损、零延时**处理，只关注 2.4G AP↔STA 与 AP 内部 AQM。
+
+## 27. OW2 重启后 5G STA 回桥：环路风暴复发与持久化修复（2026-12-08）
+
+**现象**：2026-12-08 为部署新 mac80211 重启 OW2 后，配置中
+`wireless.rtc_sta5.network='lan'` 使 5G STA 再次桥进 `br-lan`；与 lan2 有线形成二层环路，
+广播风暴压死 OW1/OW2 的 CPU：OW1 100% 丢包，OW2 只剩 3–5 s RTT 的 ICMP，SSH banner 无响应。
+
+**恢复过程**：
+
+1. 用户拔掉 OW1↔OW2 网线（环路只剩 5G 单路径）；
+2. 从 sandbox 经 OW3 `ssh -W`（ProxyJump）进入 OW2（OW3 到 OW2 的 2.4G 链路始终稳定，
+   信号 -36 dBm；直连 SSH 因 RTT 太长在 banner 阶段超时）；
+3. OW2 执行 `brctl delif br-lan phy0.1-sta0`，并 `date -s` 校准时钟；
+4. `uci delete wireless.rtc_sta5.network && uci commit wireless` **持久化**（重启不再回桥，
+   STA 仍可关联但不进 bridge）；
+5. 用户插回网线，环路不再复发；Orin→OW1 0.98 ms、OW2 0.82 ms。
+
+**经验**：
+
+- `ssh -o ConnectTimeout` 在 OpenWrt 的 dropbear 客户端（`/usr/bin/ssh`）上不生效；
+  跨 OW3 跳转要用 sandbox 侧 OpenSSH 的 `ProxyCommand="ssh -W %h:%p"`。
+- `pkill -f <pattern>` 会匹配到 ssh 会话自身的命令行把 shell 杀掉；用 `pkill -x` 或按 PID。
+- 后台任务在非交互 shell 中继承 `SIGINT=SIG_IGN`（`nohup`/`&` 同样），
+  需要前台 + `timeout -s INT` 才能拿到 Python 的 KeyboardInterrupt 统计输出。
+- OW2 的 `nohup` 不存在，用 `setsid` 守护。
+
+## 28. mac80211 定制模块构建坑（2026-12-08）
+
+详见 [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)。要点：
+
+- SDK 的 `CONFIG_AUTOREMOVE` 会在 compile 后清空 backports 源码树，构建必须带 `CONFIG_AUTOREMOVE=`；
+- `package/kernel/mac80211/Makefile` 不清空 `PKG_DRIVERS`、不注释驱动 `.mk` include 与
+  `WL_MEDIATEK/WL_TI`，prepare/compile 会下载并编译全部无关驱动；
+- SDK 内核树无 Kconfig（不能 syncconfig），tracing 配置需手工生成 `autoconf.h`/`auto.conf`
+  （auto.conf 字符串不带引号）；否则 `struct module` 0x280 ≠ 板端 0x480，模块无法加载；
+- SDK `Module.symvers` 缺 tracing 符号，链接需 `KBUILD_MODPOST_WARN=1`（板端内核实际导出，
+  新模块未定义符号集合与 f452 完全一致）；
+- `-Werror=misleading-indentation`：`apply_rtc_feedback.py` 插入块必须整体缩进（已修 `ind1()`）；
+- `MS2TIME()` 结果是 `long`，与 `codel_time_t(u32)` 的 `typecheck` 冲突，需显式 cast；
+- 旧版 `apply_rtc_feedback.py` 的正则 `.*?` 可能从 ENQ trace 块一路吞到 DEQ 锚点（删掉整个
+  `ieee80211_tx_dequeue`）；已重写为精确起止 + 4 KB 跨度上限的 `replace_block()`。

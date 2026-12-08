@@ -20,7 +20,7 @@
 | 节点 | 系统/内核 | 关键模块 | 地址 |
 |---|---|---|---|
 | OW3 | OpenWrt 24.10.0 r28427 / 6.6.73 合并内核 | `mac80211.ko` md5 `f452c68ca1085362cf3b8b1dacc8b9f3` | `192.168.240.13` |
-| OW2 | OpenWrt 24.10 / **6.6.73 合并内核**（2026-12-07 刷入 OW3 FIT） | `mac80211.ko` md5 `f452c68ca1085362cf3b8b1dacc8b9f3`，`wifi_dscp` 可用 | `192.168.240.12` |
+| OW2 | OpenWrt 24.10 / **6.6.73 合并内核**（2026-12-07 刷入 OW3 FIT；2026-12-08 换自制 mac80211） | `mac80211.ko` md5 `dc8663959b172a46dd4bacdb48bdc3bd`（500 ms TXQ 寿命 + RTC tracepoint），`/sys/module/mac80211/parameters/rtc_txq_lifetime_ms` 默认 500 | `192.168.240.12` |
 | OW1 | OpenWrt 24.10 / 6.6.73 合并内核 | 同 OW3 的合并模块 | `192.168.240.11` |
 | OW4 | OpenWrt 24.10 / MT7996 | 2.4G OBSS AP | `192.168.2.1` |
 
@@ -28,9 +28,12 @@
 
 > OW2 已于 2026-12-07 刷入 OW3 的合并 FIT/模块（备份在 `/overlay/rtc_backup_20261207/`
 > 与 `D:\Download\ow2_*_20261207.*`）。preflight 需加 `--allow-ow2-merged`。
-> OW2 重启后 5G STA 会按配置重新进入 `br-lan`，必须再执行
-> `brctl delif br-lan phy0.1-sta0` 防环。OW2 NTP 默认关闭，重启会丢时间；
-> preflight 已加 OW2 时钟检查，实验前先 `date -s` 同步。
+> **2026-12-08**：OW2 换成自制 `mac80211.ko`（500 ms TXQ 寿命，见
+> [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)）；并用
+> `uci delete wireless.rtc_sta5.network && uci commit wireless` **持久化**移除了
+> 5G STA 的桥接（此前每次重启后 5G STA 回桥，与 lan2 有线形成环路风暴）。
+> 重启后仍需确认 `brctl show br-lan` 不含 `phy0.1-sta0`；OW2 NTP 默认关闭，
+> 重启会丢时间，实验前先 `date -s` 同步（preflight 已检查）。
 
 **qdisc / MAC 队列实测（2026-12-07）：**
 

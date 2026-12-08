@@ -124,3 +124,23 @@
 **验证**：单测 26 项通过；真实 T2 拓扑快测（合成客户端）视频 PTO 3 帧 `ACKREQ_OK`、网关 `served=3`/3 轮封顶/100 ms 过期；OW3 agent v2 真机收到 ENQ/DEQ/ACK/RX + 心跳。详见 [experiments/EXP-2026-12-07-P0-PTO-E2E.md](experiments/EXP-2026-12-07-P0-PTO-E2E.md)。
 
 **限制**：真实笔记本客户端 E2E 未做；OW2 合并内核/AP 反馈已部署验证，但 4addr 回声导致每帧双发（应用层去重可吸收）；A-MSDU 粒度未完整审计；未做长跑。**状态：已完成且已验证（离线单测 + T2 真实拓扑合成快测 + OW2 AP 反馈）；真实客户端 E2E 待执行。**
+
+## 11. OW2 mac80211 500 ms TXQ 寿命 + dropped 反馈（2026-12-08，已完成并真机验证）
+
+按仿真 ns-3 `WifiMacQueue MaxDelay=500 ms` 的语义，在 OW2 的 mac80211 TXQ 增加队列寿命检查：
+
+- **补丁**：`fleet/500-rtc-txq-lifetime.patch`。复用 `info->control.enqueue_time`（codel 时钟），
+  在 `ieee80211_tx_dequeue()` 的 `fq_tin_dequeue()` 之后逐帧检查，超过
+  `rtc_txq_lifetime_ms`（默认 500，0=关闭，模块参数）即 `ieee80211_free_txskb()`；
+  丢弃走 `ieee80211_report_used_skb(dropped=true)`，`wifi_dscp` ACK 段发出
+  `acked=0, dropped=1`，agent 按 skb 关联回 ENQ tag，网关 `retry_now` 立即重发。
+- **模块**：backports-6.12.6 + 354 DSCP tracepoint + `apply_rtc_feedback.py` RTC 扩展
+  + 360 WDRR + 500 ms 补丁；`mac80211.ko` md5 `dc8663959b172a46dd4bacdb48bdc3bd`，
+  vermagic `6.6.73 SMP mod_unload aarch64`，`__this_module=0x480`，未定义符号与 f452 完全一致。
+- **部署**：2026-12-08 替换 OW2 `/lib/modules/6.6.73/mac80211.ko`（f452 备份可回滚）；
+  `uci delete wireless.rtc_sta5.network` 持久化移除了 5G STA 桥接。
+- **验证**（`param=3 ms` 测试）：UDP 洪泛 746,941 包/8 s 下，OW2 产生 53 个 `dropped=1`，
+  网关 49 次 `ap_mac_retx` 立即重发，agent 心跳 60/30 s；恢复 `param=500`。
+  详见 [experiments/EXP-2026-12-08-OW2-TXQ-500MS.md](experiments/EXP-2026-12-08-OW2-TXQ-500MS.md)。
+- **限制**：本次验证「到期→丢弃→反馈→立即重发」半边；「反馈前不重发（mac_pending 抑制短 RTO）」
+  仍需真实客户端 + 应用 ACK 的 E2E。构建坑见 [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)。

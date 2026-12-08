@@ -1,0 +1,51 @@
+--- a/net/mac80211/tx.c
++++ b/net/mac80211/tx.c
+@@ -1358,6 +1358,35 @@
+ 		IEEE80211_SKB_CB(skb)->control.enqueue_time = now;
+ }
+ 
++/*
++ * RTC-over-MAC: emulate the ns-3 WifiMacQueue MaxDelay lifetime.
++ *
++ * A frame that stays in the mac80211 TXQ (fq/fq_codel) longer than
++ * rtc_txq_lifetime_ms (default 500 ms) is dropped instead of being
++ * transmitted.  The drop goes through ieee80211_free_txskb(), which
++ * reports the TX status with "dropped" set, so the wifi_dscp tracepoint
++ * emits stage=ACK/dropped=1 and the RTC feedback agent can tell the
++ * sender to resend immediately.  Set the parameter to 0 to disable.
++ */
++static int rtc_txq_lifetime_ms = 500;
++module_param(rtc_txq_lifetime_ms, int, 0644);
++MODULE_PARM_DESC(rtc_txq_lifetime_ms,
++		 "RTC-over-MAC TXQ lifetime in ms (0 disables, default 500)");
++
++static inline bool ieee80211_rtc_txq_expired(struct sk_buff *skb)
++{
++	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
++	u64 lifetime;
++
++	if (rtc_txq_lifetime_ms <= 0)
++		return false;
++
++	lifetime = (u64)rtc_txq_lifetime_ms * NSEC_PER_MSEC;
++	return codel_time_after(codel_get_time(),
++				(codel_time_t)(info->control.enqueue_time +
++					       (lifetime >> CODEL_SHIFT)));
++}
++
+ static u32 codel_skb_len_func(const struct sk_buff *skb)
+ {
+ 	return skb->len;
+@@ -3903,6 +3932,12 @@
+ 			goto out;
+ 
+ 		skb = fq_tin_dequeue(fq, tin, fq_tin_dequeue_func);
++
++		/* RTC: enforce the MAC queue lifetime (drop + report). */
++		while (skb && ieee80211_rtc_txq_expired(skb)) {
++			ieee80211_free_txskb(&local->hw, skb);
++			skb = fq_tin_dequeue(fq, tin, fq_tin_dequeue_func);
++		}
+ 	}
+ 
+ 	if (!skb)

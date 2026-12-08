@@ -29,6 +29,12 @@ def tabs(text):
     return "\n".join(out)
 
 
+def ind1(text):
+    """Indent every non-empty line by one level (function body)."""
+    return "\n".join(("\t" + line) if line.strip() else line
+                     for line in text.splitlines())
+
+
 HELPERS = tabs(r'''
 /*
  * RTC-over-MAC support for the wifi_dscp tracepoint.
@@ -309,61 +315,100 @@ def main():
         bak = src.with_suffix(src.suffix + ".rtc_bak")
         if not bak.exists():
             shutil.copy2(src, bak)
-        # strip a previous run
-        text = src.read_text()
-        text = text.replace(".rtc_bak", "")
-        # no-op; replacement below uses the current text
 
-    def edit(fname, pattern, repl, label):
+    def replace_block(fname, start_marker, end_marker, new_text, label,
+                      search_from=0):
+        """Replace [start_marker .. end_marker) with new_text.
+
+        The match must stay local (MAX_BLOCK bytes); this prevents a lazy
+        wildcard from swallowing whole functions (see 2026-12-08 fix).
+        Returns the end offset of the inserted text, or None on failure.
+        """
+        MAX_BLOCK = 4000
         p = root / fname
         text = p.read_text()
-        matches = re.findall(pattern, text, flags=re.S)
-        if len(matches) != 1:
-            print(f"FAIL {label}: matches={len(matches)}")
-            return False
-        new = re.sub(pattern, repl, text, count=1, flags=re.S)
-        p.write_text(new)
+        try:
+            idx = text.index(start_marker, search_from)
+        except ValueError:
+            print(f"FAIL {label}: start marker not found")
+            return None
+        try:
+            e = text.index(end_marker, idx + len(start_marker))
+        except ValueError:
+            print(f"FAIL {label}: end marker not found")
+            return None
+        if e - idx > MAX_BLOCK:
+            print(f"FAIL {label}: block too large ({e - idx} bytes), refusing")
+            return None
+        out = text[:idx] + new_text + text[e:]
+        p.write_text(out)
         print(f"OK {label}")
-        return True
+        return idx + len(new_text)
 
-    # 1) helpers in ieee80211_i.h
-    if not edit("ieee80211_i.h", r"enum ieee80211_status_data \{",
-                HELPERS + "\n\nenum ieee80211_status_data {", "i.h helpers"):
+    # 1) helpers in ieee80211_i.h (plain marker insert, no removal needed)
+    p = root / "ieee80211_i.h"
+    text = p.read_text()
+    if "IEEE80211_RTC_ETH_VIDEO" not in text:
+        marker = "enum ieee80211_status_data {"
+        idx = text.index(marker)
+        p.write_text(text[:idx] + HELPERS + "\n\n" + text[idx:])
+        print("OK i.h helpers")
+    else:
+        print("skip i.h helpers (already present)")
+
+    # 2) trace event (replace the plain EVENT from patch 354 if present,
+    #    otherwise keep an already-extended one)
+    p = root / "trace.h"
+    text = p.read_text()
+    m = re.search(r"TRACE_EVENT\(wifi_dscp,.*?\n\);\n", text, flags=re.S)
+    if not m:
+        print("FAIL trace event: TRACE_EVENT(wifi_dscp) not found")
+        return 1
+    if "ts_real" not in m.group(0):
+        text = text[:m.start()] + TRACE_EVENT + "\n" + text[m.end():]
+        p.write_text(text)
+        print("OK trace event")
+    else:
+        print("skip trace event (already extended)")
+
+    # 3) ENQ and 4) DEQ in tx.c
+    follow = replace_block(
+        "tx.c",
+        "\tif (trace_wifi_dscp_enabled()) {\n",
+        "\n\n\tspin_lock_bh(&fq->lock);",
+        ind1(ENQ), "tx ENQ")
+    if follow is None:
+        return 1
+    if replace_block(
+        "tx.c",
+        "\tif (trace_wifi_dscp_enabled()) {\n",
+        "\n\n\thdr = (struct ieee80211_hdr *)skb->data;",
+        ind1(DEQ), "tx DEQ", search_from=follow) is None:
         return 1
 
-    # 2) trace event
-    if not edit("trace.h", r"TRACE_EVENT\(wifi_dscp,.*?\n\);\n",
-                TRACE_EVENT + "\n", "trace event"):
+    # 5) RX data and 6) RX 8023 in rx.c
+    follow = replace_block(
+        "rx.c",
+        "\t/* RX stage: only packets/bytes are accounted, no latency. */\n"
+        "\tif (trace_wifi_dscp_enabled()) {",
+        "\n\n\tres = ieee80211_rx_mesh_data",
+        ind1(RX1), "rx data")
+    if follow is None:
+        return 1
+    if replace_block(
+        "rx.c",
+        "\t/* RX stage: only packets/bytes are accounted, no latency. */\n"
+        "\tif (trace_wifi_dscp_enabled()) {",
+        "\n\n\tif (fast_rx->internal_forward)",
+        ind1(RX2), "rx 8023", search_from=follow) is None:
         return 1
 
-    # 3) ENQ
-    if not edit("tx.c",
-                r"\tif \(trace_wifi_dscp_enabled\(\)\) \{.*?\n\t\}\n\n\tspin_lock_bh\(&fq->lock\);",
-                ENQ + "\n\n\tspin_lock_bh(&fq->lock);", "tx ENQ"):
-        return 1
-
-    # 4) DEQ
-    if not edit("tx.c",
-                r"\tif \(trace_wifi_dscp_enabled\(\)\) \{.*?\n\t\}\n\n\thdr = \(struct ieee80211_hdr \*\)skb->data;",
-                DEQ + "\n\n\thdr = (struct ieee80211_hdr *)skb->data;", "tx DEQ"):
-        return 1
-
-    # 5) RX data
-    if not edit("rx.c",
-                r"\t/\* RX stage: only packets/bytes are accounted, no latency\. \*/\n\tif \(trace_wifi_dscp_enabled\(\)\) \{.*?\n\t\}\n\n\tres = ieee80211_rx_mesh_data",
-                RX1 + "\n\n\tres = ieee80211_rx_mesh_data", "rx data"):
-        return 1
-
-    # 6) RX 8023
-    if not edit("rx.c",
-                r"\t/\* RX stage: only packets/bytes are accounted, no latency\. \*/\n\tif \(trace_wifi_dscp_enabled\(\)\) \{.*?\n\t\}\n\n\tif \(fast_rx->internal_forward\)",
-                RX2 + "\n\n\tif (fast_rx->internal_forward)", "rx 8023"):
-        return 1
-
-    # 7) ACK
-    if not edit("status.c",
-                r"\tif \(trace_wifi_dscp_enabled\(\) && skb->len >= sizeof\(__le16\) &&.*?\n\t\t\t\t\(u8\)min_t\(int, retry_count, U8_MAX\)\);\n",
-                ACK + "\n", "status ACK"):
+    # 7) ACK in status.c
+    if replace_block(
+        "status.c",
+        "\tif (trace_wifi_dscp_enabled() && skb->len >= sizeof(__le16) &&",
+        "\n\n\tif (tx_time_est) {",
+        ind1(ACK), "status ACK") is None:
         return 1
 
     print("all edits applied")
