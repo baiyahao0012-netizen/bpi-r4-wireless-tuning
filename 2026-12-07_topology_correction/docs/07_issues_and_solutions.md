@@ -1,0 +1,166 @@
+# 07 问题与解决
+
+**最后更新：2026-12-07**
+
+## 1. 动态 FEC 自激（未完全解决；T1 两跳历史）
+
+**现象**：T1 真机动态 FEC 在 1 s 内 `fec_rate=1.0`，25 s 发 13,401 个 FEC，只恢复 95 缺片；626 帧仅 84 完成。机制结论仍成立，具体数字需在 T2 复测。
+
+**根因**：
+
+1. `_filtered_loss()` 用应用层缺片率 + 10 s 窗口取 max；
+2. `fec_rate=1.0` 时 `count=group`，100% 开销；
+3. 同一 XOR 的多个副本只能补 1 个缺片；
+4. 2.4G/1500B/100ms 空口余量小，形成正反馈。
+
+**当前处理**：改用固定 10+1（`--fixed-fec`），已验证 626/626、0 dropped。**动态 FEC 仍未修**，见 [09_todo.md](09_todo.md)。
+
+## 2. OW3 主链路 TX 只有 6 Mbps
+
+**现象**：`iw dev phy0.0-sta0 link` 显示 RX 114.7 Mbps、TX 6.0 Mbps；6 Mbps 视频上行自堵，视频完成率低。
+
+**根因**：2.4G rate control 在 OBSS/负载下掉到最低档，形成“速率低→排队/丢包→更低”的循环。
+
+**处理**：`fleet/ow3_main_rate.sh`：
+
+```sh
+iw dev phy0.0-sta0 set bitrates eht-mcs-2.4 9
+```
+
+TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适应策略；长跑/换环境需重新确认稳定性。**T2 默认基线应先不固定 MCS9，再单独做 MCS9 消融**；不要把它当 T2 的默认配置。
+
+## 3. OW1 策略路由丢失，上行全压一个 STA
+
+**现象**：OW1 `.150/.154/.157` 无 `ip rule`；`192.168.2.0/24` 只指向 `sta7`，1.2 Mbps 背景上行全走一个 6 Mbps STA，OW2 CCA 86.3%。
+
+**处理**：`fleet/ow1_obss_policy.sh` 恢复 table 200/204/207。OW2 CCA 降到 74.9%，30 s 视频完成率提升。**注意**：它只影响 OW1 的 OBSS STA `.150/.154/.157`，不是 RTC 数据路径的路由修复。
+
+**注意**：该策略路由默认未持久化；`obss_flows.py` 现在在 `start()` 里自动恢复。
+
+## 4. 视频默认 BE，和 OBSS 同队
+
+**现象**：无 EDCA 映射时，0x88B5 视频与背景 BE 竞争；30 s 只有 111/751。
+
+**处理**：`fleet/ow3_edca.sh apply lan2`：
+
+```text
+0x88B5 → TID5/VI
+0x88B6 → TID4/VI
+0x88B7/0x88B8 → TID6/VO
+```
+
+30 s 提升到 538/751（17.9 fps）。但 `tc -s filter` 的 `Sent` 计数仍为 0，说明计数/挂载点可能不在统计路径；**EDCA 是否在所有帧上生效仍需进一步确认**，不能只凭 30 s 结果断言。
+
+## 5. 网关模型名 404，回答全空
+
+**现象**：100 题（实际跑到 65 题）回答全空，`chunks=0`。
+
+**根因**：网关默认 `qwen3-vl-2b-instruct`，Orin vLLM 实际 `qwen2.5-vl-3b-instruct`；404 JSON 不以 `data:` 开头，流式解析直接跳过。
+
+**处理**：默认模型改为 `qwen2.5-vl-3b-instruct`；`resp.status_code != 200` 打印并写 `vllm_error`。30 s 冒烟回答正常。
+
+## 6. OW2 官方固件没有 AP 侧 MAC 事件
+
+**现象**：OW2 是不可改 AP；文本下行无法使用 `AckedMpdu/MacTxDrop/DroppedMpdu`；只能应用 ACK/RTO。
+
+**处理**：设计 `rtc_fb_agent --role ow2_ap` + OW2 合并内核/tracepoint；代码已完成，**尚未在 OW2 真机部署验证**。不做 AP 队列/EDCA/AI-first 调度。**拓扑注意**：OW2 2.4G AP 是 T2 回答下行的最后一跳；OW1 5G AP 在 T1 只是第一跳，不能替代 OW2 的末跳反馈。
+
+## 7. 2296 B L2 不可达
+
+**现象**：以太网 1500 MTU，OW2 桥接；2296 B 不能直接发。
+
+**处理/状态**：新增 `--vid-payload 2246 --no-fec` 和 `l2_echo_orin.py`/`l2_mtu_test.py` 作为精确测试工具；**尚未做全链路 jumbo 实测**。即使 jumbo 打通，2.4G/4 STA 与仿真 5G/18 STA 仍不可直接比。
+
+## 8. FEC 帧正好 1500 B
+
+**现象/验证**：28×1400 B 分片时，`P.fec_packet` 为 1500 B（14+18+12+56+1400），刚好不超 MTU；单缺片可恢复，双缺片不能。见 `test_fec.py`。
+
+## 9. `udp_rate -n` 把 0.03× 打翻倍
+
+**现象**：重建的 OBSS 工具把 `-n 2` 实现成“每周期 2 包、间隔不变”，实际速率翻倍；0.03× 变成约 2.5–2.7 Mbps。
+
+**处理**：`obss_tools.c` 改为 `interval = PKT*n*8/(mbps*1e6)`；重建/部署后实际 offered 约 1.5 Mbps。**这是排查中的重要坑**。
+
+## 10. OW1/OW4 的 `/tmp/udp_rate` 等在重启后丢失
+
+**现象**：`obss_flows.py start` 报 `can't execute /tmp/udp_rate`。
+
+**处理**：`obss_tools.c` + `build_obss_tools.sh` 重新交叉编译，`deploy_obss_tools.py` 部署 OW1/OW4。二进制在 `backups/`（Git 忽略），源码已纳入 Git。
+
+## 11. Orin 有线 SSH 异常
+
+**现象**：`ssh root@192.168.240.20` 出现 banner/认证异常；Orin 的 vLLM/网关仍正常。
+
+**处理**：从笔记本走 `ssh root@192.168.3.203`（Orin Wi-Fi），再用 `--iface eno1` 访问数据面。已在 [02_environment.md](02_environment.md) 记录。
+
+## 12. OW2/OW3 station dump 不可用
+
+**现象**：OW2 `phy0.0-ap0 station dump` 无输出；OW3 的 7 个 vif 中只有 3 个能稳定单播。
+
+**状态**：OW2 是 4addr AP/VLAN，station dump 不按预期返回；OW1 实际使用 `.150/.154/.157`（sta0/4/7），另有 sta5/6 关联但未用于 OBSS 流。属于测试床限制，未完全 root-cause。不要在报告中把 OW1 的 7 个 vif 都当作可用。
+
+## 13. OBSS 信道文档不一致
+
+**现象**：旧 `OBSS_OW4.md` 写 ch6；2026-12-07 实测 OW4/OW2 为 ch11。
+
+**处理**：以实测为准；文档已注明。若切换信道，必须重新标定 0.03×。
+
+## 14. 历史结果无法完全复现
+
+- 旧 0.03× 16.95 fps 是 3 STA/200 ms/无 FEC，拓扑待核实；
+- 新协议 0.03× 17.88/17.9 是 T1 两跳、4 STA/100 ms/固定 10+1 的 30 s 客户端 ACK；
+- 本次 100 题 T1 两跳全程 12.19 fps 是网关完成，与 30 s 的客户端 ACK 17.9 不是同一指标；
+- 这些不能混成“同一 0.03× 结果”，也不能当 T2 单跳基线。
+
+## 15. 失败但有价值的实验
+
+- 动态 FEC 40/243 帧、4805 FEC（旧报告）与本次 84/626、13401 FEC 都保留；
+- 模型名 404 导致的 65 题空回答保留为失败记录，不纳入最终准确率；
+- 仅策略路由/MCS9 无 EDCA 的 111/751 保留为消融对照。
+
+## 16. 拓扑错接：T1 两跳 + OW4 LAN 桥接（2026-12-07 纠错）
+
+**现象**：
+
+- 文档把“笔记本—OW3—2.4G—OW2—5G—OW1—有线—Orin”写成当前单跳；
+- 实际审计发现 OW2 `lan3` 无载波、OW2 用 5G STA 回 OW1；
+- 审计时 OW1 `lan2` 接的是 OW4 `lan3`，不是 OW2；OW4 的 `br-lan` 被桥进 RTC `br-lan`；
+- 归档 30 s/500 s/100 题数据是在这个 T1 两跳拓扑上跑的。
+
+**证据**：
+
+- OW2 `lan3` `carrier=0`、`speed=-1`、rx/tx 0；OW2 5G STA 已连 OW1 1300 Mbps；
+- OW1 `lan2` `brctl showmacs` 学到 OW4 `br-lan` MAC `aa:3b:72:cc:92:08`；
+- OW4 `lan3` `carrier=1`，OW4 `br-lan` 学到 OW1/OW3/Orin/OW2 的 MAC；
+- 当前 T2 已改为 OW2 `lan2` 接 OW1 `lan2`，OW4 `lan3` 无载波。
+
+**根因**：文档把“设计目标/历史接线”当成“当前实测”，没有在每次实验前记录 `carrier`/`brctl showmacs`；OW4 的管理接线被误当成 RTC 数据接线。
+
+**处理**：
+
+- 新建 [11_topology_correction.md](11_topology_correction.md)，区分 T2/T1/T0；
+- 修正 00/01/02/05/06/10/README/README_NETWORK/experiments；
+- 归档数据统一标 T1，不再当单跳结论；
+- 新增 `AGENTS.md` 和 `docs/12_topology_correction_prompt.md` 防止复发。
+
+**状态**：T2 拓扑已确认；T2 基线尚未重跑。T1 的逐次 OW4 有线桥接状态仍待核实。
+
+## 17. MAC 反馈在归档长跑中未生效
+
+**现象**：
+
+- `obss003_full_100.json`：`video_mac_acked=0`、`video_mac_failed=0`、`video_mac_dropped=0`、`video_mac_retx_frags=0`；
+- `full100_gw.jsonl`：没有 `ap_mac`、`mac5g` 事件；
+- 只有 `0x88B7` 位图、`FrameAck`、应用 ACK/RTO 在工作。
+
+**影响**：
+
+- 归档 100 题结果不能用来证明“MAC 快路径/两级 ACK 提升了长跑性能”；
+- `test_ap_feedback.py`/`test_video_mac_feedback.py` 是离线单元测试，不是真机链路；
+- OW2 AP 反馈仍未部署；OW1 5G ACK 在 T1 只是第一跳，不是末跳。
+
+**下一步**：
+
+- 先确认 OW3 `rtc_fb_agent` 是否启动、UDP 9999 是否可达、`wifi_dscp` 是否触发；
+- 再在 T2 上做“开/关 MAC 反馈”的同条件 A/B；
+- OW2 AP 反馈需要合并内核/模块，单独验证，不能和 T1 的 OW1 5G ACK 混为一谈。
