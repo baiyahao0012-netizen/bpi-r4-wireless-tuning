@@ -19,16 +19,36 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tcp_camera_client import TcpWebSocketClient
+from rtc_video_udp import RtcVideoSenderUdp
 
 
 class UdpVideoTcpTextClient(TcpWebSocketClient):
     def __init__(self, args):
         super().__init__(args)
         self.video_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.video_sock.bind(("0.0.0.0", 0))
+        # Simulation rtc-video-ac="vi": mark the video path AC_VI (the DSCP
+        # also lets OW3's ingress filter select the VI band on the air hop).
+        try:
+            self.video_sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, 0xB8)
+        except OSError:
+            pass
         self.video_addr = (args.host, args.video_port)
         self.stats["video_packets"] = 0
         self.stats["video_frames_sent"] = 0
         self.stats["frags"] = 0
+        self.rtc = None
+        if getattr(args, "rtc_video", True):
+            # Full RTC stack over UDP (sim SOTA arm): FEC + bitmap + PTO.
+            self.rtc = RtcVideoSenderUdp(
+                self.video_sock, self.stats,
+                fec_group=args.fec_group, fec_count=args.fec_count,
+                pto_ms=args.video_pto_ms,
+                pto_interval_ms=args.video_pto_interval_ms,
+                pto_max_rounds=args.video_pto_max_rounds,
+                max_rounds=args.video_max_rounds)
+            self.rtc.set_peer(self.video_addr)
+            self.rtc.start()
 
     async def _send_frame(self, bgr):
         try:
@@ -51,6 +71,15 @@ class UdpVideoTcpTextClient(TcpWebSocketClient):
             return
         self.frame_idx += 1
         idx = self.frame_idx & 0xFFFF
+        if self.rtc is not None:
+            t0 = time.perf_counter()
+            self.rtc.send_frame(
+                au, pts_us=int((self.enc_pts - 1) * 1e6 /
+                               max(1.0, getattr(self, 'source_fps', 0) or 25.0)))
+            self.stats["send_block_ms"].append(
+                (time.perf_counter() - t0) * 1000.0)
+            self.latest_idx = idx
+            return
         payload = 1400
         total = (len(au) + payload - 1) // payload
         if total > 2048:
@@ -85,6 +114,19 @@ def main():
     ap.add_argument("--gop", type=int, default=50)
     ap.add_argument("--label", default="")
     ap.add_argument("--obss-note", default="")
+    ap.add_argument("--rtc-video", dest="rtc_video", action="store_true",
+                    default=True,
+                    help="carry video with the full RTC stack (FEC/bitmap/"
+                         "PTO/RTX over UDP), matching the sim SOTA arm "
+                         "(default)")
+    ap.add_argument("--plain-video", dest="rtc_video", action="store_false",
+                    help="legacy bare UDP fragments without FEC/ACK/RTX")
+    ap.add_argument("--fec-group", type=int, default=10)
+    ap.add_argument("--fec-count", type=int, default=1)
+    ap.add_argument("--video-pto-ms", type=float, default=50.0)
+    ap.add_argument("--video-pto-interval-ms", type=float, default=15.0)
+    ap.add_argument("--video-pto-max-rounds", type=int, default=2)
+    ap.add_argument("--video-max-rounds", type=int, default=3)
     ap.add_argument("--output", default=None)
     args = ap.parse_args()
     asyncio.run(UdpVideoTcpTextClient(args).run())

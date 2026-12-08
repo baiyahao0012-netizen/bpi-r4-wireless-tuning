@@ -318,3 +318,26 @@ tracepoint**（tag/dropped/ts_real，只缺 ampdu/amsdu 审计字段，agent 解
 - 代码：`fleet/rtc_camera_client.py`（帧龄保护）；OW3 `/tmp/rtc_fb_agent`
   `--role ow3 --dest 192.168.240.10:9999 --filter1 video` + tracepoint enable。
 - 数据：`D:\Download\m_l_macfb{,2}_client.json`；Orin `/tmp/m_l_macfb{,2}_ledger.jsonl`。
+
+## 12. 传统臂与仿真 SOTA 臂对齐（RTC 栈上 UDP + EDCA VI）
+
+- **依据**：仿真两臂 diff 仅 `ai-text-transport`（websocket）/`rtc-transport`
+  （udp）两键——SOTA 臂=UDP 视频**仍带 RTC 可靠性栈**（FEC/FrameAck/PTO/RTX）+
+  WebSocket 文本。硬件原传统臂是裸 UDP 无栈，本次补齐。
+- **实现**：新增 `fleet/rtc_video_udp.py`（RTC 帧作为 UDP 载荷，头 14B 零 MAC，
+  复用 rtc_proto 解析；发送端分片+FEC(10+1)+PTO 位图请求+位图选择性重传；
+  网关端重组+XOR FEC 恢复+encode 100 ms deadline（中位数自校准）+位图服务+
+  decode 通知+过期统计）。`udp_camera_client`/`udp_gateway_orin` 默认启用
+  （`--plain-video` 回旧口径），文本仍走 WebSocket/TCP。
+- **EDCA 对齐**：客户端视频 socket `IP_TOS=0xb8`（rtc-video-ac=vi）；OW3 lan2
+  入方向 tc 过滤（u32 0x88b5 / flower ip_tos 0xb8 → `skbedit priority 5`）
+  使两种管线的视频在空口进 VI 队列。
+- **冒烟（静道，18 s）**：301 帧发送全部经网关解码（fec 827 包、frame_ack 301、
+  PTO 0 过期、encode 基准 297/301）；修三处实现 bug（FEC 先于数据发送导致
+  "提前恢复"、迟到分片重建孤儿帧、video_frames 重复计数）。
+- **坑**：笔记本 Clash TUN（WFP）劫持到 192.168.240.20 的路由（.11/.12/.13 正常，
+  路由表加 /32 直连无效）。临时绕行：OW3 `nft` DNAT 8765/tcp+9998/udp → .20，
+  客户端 `--host 192.168.240.13`（空口路径不变）。**需在 Clash 里把
+  192.168.240.20 加入直连，或测试期关 TUN**。
+- **待办**：用对齐后的传统臂重跑 0.15× 正式对比；从 GitHub 拉最新
+  `ns3-agent` dev_l2 与旧版 diff（仓库私有，需用户提供 token 或 zip）。

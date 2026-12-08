@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import websockets
 
 from tcp_gateway_orin import TcpGateway
+from rtc_video_udp import RtcVideoReceiverUdp
 
 
 class UdpGateway(TcpGateway):
@@ -36,6 +37,14 @@ class UdpGateway(TcpGateway):
         self.udp_lock = threading.Lock()
         self.stats["udp_packets"] = 0
         self.stats["udp_incomplete"] = 0
+        self.rtc_rx = None
+        if getattr(args, "rtc_video", True):
+            # Same RTC stack as the L2 gateway, transported over UDP
+            # (sim SOTA arm): FEC recovery, bitmap/PTO, encode deadline.
+            self.rtc_rx = RtcVideoReceiverUdp(
+                self.video_sock, self.stats,
+                deadline_ms=getattr(args, "video_deadline_ms", 100.0),
+                on_au=self.decode_au)
 
     def udp_loop(self):
         print(f"udp video :{self.args.video_port}", flush=True)
@@ -87,7 +96,10 @@ class UdpGateway(TcpGateway):
         print("udp/ws gateway text client disconnected", flush=True)
 
     async def main(self):
-        threading.Thread(target=self.udp_loop, daemon=True).start()
+        if self.rtc_rx is not None:
+            self.rtc_rx.start()
+        else:
+            threading.Thread(target=self.udp_loop, daemon=True).start()
         print(f"udp/ws gateway udp:{self.args.video_port} "
               f"ws://0.0.0.0:{self.args.port} vLLM {self.args.vllm}",
               flush=True)
@@ -113,6 +125,12 @@ def main():
         "reasoning based on the image."
     ))
     ap.add_argument("--ledger", default="/tmp/rtc_udp_gateway_ledger.jsonl")
+    ap.add_argument("--video-deadline-ms", type=float, default=100.0)
+    ap.add_argument("--rtc-video", dest="rtc_video", action="store_true",
+                    default=True,
+                    help="RTC stack over UDP (FEC/bitmap/PTO), sim SOTA arm")
+    ap.add_argument("--plain-video", dest="rtc_video", action="store_false",
+                    help="legacy bare fragment reassembly, no FEC/ACK")
     args = ap.parse_args()
     gw = UdpGateway(args)
     try:
