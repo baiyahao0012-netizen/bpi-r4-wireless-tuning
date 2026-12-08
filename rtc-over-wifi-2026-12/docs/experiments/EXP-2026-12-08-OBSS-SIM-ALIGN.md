@@ -121,3 +121,35 @@
 - md5：udp_rate `c4f8e407…`、tcp_rate `b6d6c804…`、tcp_sink `cdc4ae7b…`、udp_sink `7e618497…`。
 - 构建：`fleet/build_obss_tools.sh`（GCC 默认指向 SDK toolchain，可 env 覆盖）。
 - 回滚：板上工具无持久化（/tmp），重启即回旧状；旧二进制无备份需求（源码可重建）。
+
+## 5. 传统传输（UDP+WebSocket）+ OBSS 0.3× 两组实测（同日晚）
+
+- **链路与数据**：笔记本（`udp_camera_client.py`，UDP 视频 + WebSocket 文本）—有线—OW3
+  —无线 ch36—OW2—有线—OW1—有线—Orin（`udp_gateway_orin.py` + qwen2.5-vl-3b）；
+  `dataset_ref` 同款数据，60 s 视频 + 前 12 题；链路不变。
+- **前置**：传统 IP 流量必须 **guard-off**（OW1/OW3 的 `rtc_guard` 桥过滤只放行
+  0x88B5–B8，会把笔记本↔Orin 的 ARP/IP 全部丢弃——首轮失败根因）。
+- OBSS 0.3×（12 条流，offered 14.85 Mbps），两组各约 82 s：
+
+| 指标 | B：OBSS 关 | A：OBSS 0.3× 开 |
+|---|---:|---:|
+| CCA busy OW3（5180 MHz） | 24.4% | **76.8%** |
+| CCA busy OW2 | 33.2% | **78.9%** |
+| 背景流量 OW1↑ / OW4↓ | 0 / 0 | 8.46 / 8.72 Mbps |
+| 主链路 offered→delivered（OW3→OW2） | 4.61→4.61 Mbps（100%） | 4.61→4.31 Mbps（93.4%） |
+| Retry OW3↑ / OW2↓ | 11.1% / 6.4% | 11.6% / 4.7% |
+| 视频帧完成（网关解码/发送） | 1501/1501（100%） | 1022/1501（**68.1%**） |
+| UDP 包丢失（不完整分片） | 0 | 31252/33463（6.6%） |
+| TTFT p50 | 1189 ms | 2122 ms |
+| **回答正确率** | **10/12（83.3%）** | **8/12（66.7%）** |
+| 格式合格 | 12/12 | 12/12 |
+
+- 解读：0.3× 把同频信道推到饱和（CCA≈77–79%），主链路**吞吐只降 6.6%**，但视频帧
+  按"分片全到才成帧"统计只剩 68%（6.6% 包丢失经 ~22 分片/帧放大），VLM 可用画面
+  明显变差 → TTFT 翻倍、正确率 10/12→8/12。
+- 口径注意：两臂 retry 基本不动（OW3 PHY 速率控制停在低档 ~6 Mbps，基线重传已高，
+  retry 指标钝化）；如需以 retry 拉开差异，后续把 OW3 固定 EHT-MCS9 再测。
+- 数据：`D:\Download\trad_{A,B}_client.json`（客户端统计/逐题），
+  Orin `/tmp/trad_{a,b}_ledger.jsonl`（网关事件）。
+- **当前状态**：`rtc_guard` 保持 OFF（传统链路必需）；恢复 L2 实验前先
+  `obss_flows.py guard-on`。
