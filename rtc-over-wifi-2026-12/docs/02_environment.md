@@ -20,7 +20,7 @@
 | 节点 | 系统/内核 | 关键模块 | 地址 |
 |---|---|---|---|
 | OW3 | OpenWrt 24.10.0 r28427 / 6.6.73 合并内核 | `mac80211.ko` md5 `f452c68ca1085362cf3b8b1dacc8b9f3` | `192.168.240.13` |
-| OW2 | OpenWrt 24.10 / **6.6.73 合并内核**（2026-12-07 刷入 OW3 FIT；2026-12-08 换自制 mac80211） | `mac80211.ko` md5 `dc8663959b172a46dd4bacdb48bdc3bd`（500 ms TXQ 寿命 + RTC tracepoint），`/sys/module/mac80211/parameters/rtc_txq_lifetime_ms` 默认 500 | `192.168.240.12` |
+| OW2 | OpenWrt 24.10 / **6.6.73 合并内核**（2026-12-07 刷入 OW3 FIT；2026-12-08 换自制 mac80211） | `mac80211.ko` md5 `7db32f9527dc15805f67a4e06faf5efe`（500 ms 寿命 + `rtc_txq_max_pkts=500` 队列上限 + `ampdu/amsdu` 审计字段），参数 `/sys/module/mac80211/parameters/rtc_txq_{lifetime_ms,max_pkts}` 默认 500 | `192.168.240.12` |
 | OW1 | OpenWrt 24.10 / 6.6.73 合并内核 | 同 OW3 的合并模块 | `192.168.240.11` |
 | OW4 | OpenWrt 24.10 / MT7996 | 2.4G OBSS AP | `192.168.2.1` |
 

@@ -56,17 +56,18 @@ class Gateway:
         self.answer_frames = {}
         self.q_lock = threading.Lock()
         self.stop = False
+        self._deadline_timer = None
         self.stats = {"video_frames": 0, "video_incomplete": 0,
                       "video_frags": 0, "video_bytes": 0,
                       "video_decoded": 0, "frame_acks": 0,
                       "video_fec_pkts": 0, "video_fec_recovered": 0, "video_decode_errors": 0,
                       "video_ack_rounds": 0, "video_dup_frags": 0,
-                      "video_expired": 0,
+                      "video_expired": 0, "video_late_dropped": 0,
                       "video_ack_req_served": 0, "video_ack_req_missed": 0,
                       "video_ack_dropped": 0,
                       "fb_dropped": 0, "fb_heartbeats": 0,
                       "questions": 0, "answers": 0, "dup_questions": 0,
-                      "rx_events": 0, "acks": 0, "empty": 0,
+                      "rx_events": 0, "empty": 0,
                       "mac5g_acked": 0, "mac5g_failed": 0,
                       "ap_mac_acked": 0, "ap_mac_failed": 0,
                       "ap_mac_dropped": 0, "ap_mac_retx": 0}
@@ -149,12 +150,19 @@ class Gateway:
         with self.frame_lock:
             st = self.frames.get(idx)
             if st is None:
+                now_m = time.monotonic()
                 st = {"total": p["frag_total"], "parts": {}, "pts": p["pts_us"],
-                      "first": time.time(), "first_mono": time.monotonic(),
+                      "first": time.time(), "first_mono": now_m,
+                      "deadline_mono": now_m +
+                      self.args.video_deadline_ms / 1000.0,
                       "ack_rounds": 0, "ack_timer": None, "acked": False,
                       "last_ack": 0.0, "fec": {}}
                 self.frames[idx] = st
                 self.frame_order.append(idx)
+                self._rearm_deadline_timer_locked()
+            if self._video_deadline_reached(st):
+                self._mark_video_expired_locked(idx, st, "deadline")
+                return
             if st["total"] == 0:
                 st["total"] = p["frag_total"]
             if p["frag_total"] != st["total"]:
@@ -167,6 +175,19 @@ class Gateway:
                 self.stats["video_frags"] += 1
             self._try_fec_locked(idx)
             if len(st["parts"]) == st["total"]:
+                if "done" not in st and self._video_deadline_reached(st):
+                    st["done"] = time.time()
+                    st["late"] = True
+                    self.stats["video_late_dropped"] += 1
+                    if st.get("ack_timer"):
+                        st["ack_timer"].cancel()
+                        st["ack_timer"] = None
+                    self._log({"event": "video_late", "idx": idx,
+                               "frags": st["total"],
+                               "age_ms": round((time.monotonic() -
+                                                st["first_mono"]) * 1000.0, 2)})
+                    self._rearm_deadline_timer_locked()
+                    return
                 if "done" not in st:
                     data = b"".join(st["parts"][i] for i in sorted(st["parts"]))
                     st["done"] = time.time()
@@ -192,6 +213,8 @@ class Gateway:
                         old_st = self.frames.pop(old, None)
                         if old_st and old_st.get("ack_timer"):
                             old_st["ack_timer"].cancel()
+                if "done" in st:
+                    self._rearm_deadline_timer_locked()
                 if not st.get("acked"):
                     self._send_video_ack_locked(idx, final=True)
                 elif duplicate and time.monotonic() - st["last_ack"] >= 0.02:
@@ -208,12 +231,19 @@ class Gateway:
         with self.frame_lock:
             st = self.frames.get(idx)
             if st is None:
+                now_m = time.monotonic()
                 st = {"total": 0, "parts": {}, "pts": 0,
-                      "first": time.time(), "first_mono": time.monotonic(),
+                      "first": time.time(), "first_mono": now_m,
+                      "deadline_mono": now_m +
+                      self.args.video_deadline_ms / 1000.0,
                       "ack_rounds": 0, "ack_timer": None, "acked": False,
                       "last_ack": 0.0, "fec": {}}
                 self.frames[idx] = st
                 self.frame_order.append(idx)
+                self._rearm_deadline_timer_locked()
+            if self._video_deadline_reached(st):
+                self._mark_video_expired_locked(idx, st, "deadline")
+                return
             st.setdefault("fec", {})[group] = {
                 "lens": lens, "payload": payload, "start": p["start_idx"]}
             self.stats["video_fec_pkts"] += 1
@@ -255,6 +285,19 @@ class Gateway:
         st = self.frames.get(idx)
         if not st or "done" in st:
             return
+        if self._video_deadline_reached(st):
+            st["done"] = time.time()
+            st["late"] = True
+            self.stats["video_late_dropped"] += 1
+            if st.get("ack_timer"):
+                st["ack_timer"].cancel()
+                st["ack_timer"] = None
+            self._log({"event": "video_late", "idx": idx,
+                       "frags": st["total"],
+                       "age_ms": round((time.monotonic() -
+                                        st["first_mono"]) * 1000.0, 2)})
+            self._rearm_deadline_timer_locked()
+            return
         data = b"".join(st["parts"][i] for i in sorted(st["parts"]))
         st["done"] = time.time()
         st["au_bytes"] = len(data)
@@ -279,6 +322,7 @@ class Gateway:
                 old_st["ack_timer"].cancel()
         if not st.get("acked"):
             self._send_video_ack_locked(idx, final=True)
+        self._rearm_deadline_timer_locked()
 
     def _send_video_ack_locked(self, idx, final=False, count_round=True):
         st = self.frames.get(idx)
@@ -341,6 +385,60 @@ class Gateway:
         except Exception as exc:
             print("send frame ack error:", exc, flush=True)
 
+    def _video_deadline_reached(self, st):
+        """Absolute per-frame deadline: t_first + video_deadline_ms."""
+        dl = st.get("deadline_mono")
+        return dl is not None and time.monotonic() >= dl
+
+    def _mark_video_expired_locked(self, idx, st, reason):
+        if st.get("expired"):
+            return
+        st["expired"] = True
+        self.stats["video_expired"] += 1
+        if not st.get("done"):
+            self.stats["video_incomplete"] += 1
+        if st.get("ack_timer"):
+            st["ack_timer"].cancel()
+            st["ack_timer"] = None
+        self._log({"event": "video_expired", "idx": idx,
+                   "got": len(st["parts"]), "total": st["total"],
+                   "age_ms": round((time.monotonic() -
+                                    st["first_mono"]) * 1000.0, 2),
+                   "reason": reason})
+
+    def _rearm_deadline_timer_locked(self):
+        """Arm one timer at the earliest pending frame deadline."""
+        best = None
+        for idx in self.frame_order:
+            st = self.frames.get(idx)
+            if not st or st.get("done") or st.get("expired"):
+                continue
+            dl = st.get("deadline_mono")
+            if dl is not None and (best is None or dl < best):
+                best = dl
+        if best is None:
+            return
+        timer = self._deadline_timer
+        if timer is not None:
+            timer.cancel()
+        timer = threading.Timer(max(best - time.monotonic(), 0.001),
+                                self._deadline_fire)
+        timer.daemon = True
+        self._deadline_timer = timer
+        timer.start()
+
+    def _deadline_fire(self):
+        with self.frame_lock:
+            now = time.monotonic()
+            for idx in list(self.frame_order):
+                st = self.frames.get(idx)
+                if not st or st.get("done") or st.get("expired"):
+                    continue
+                dl = st.get("deadline_mono")
+                if dl is not None and now >= dl:
+                    self._mark_video_expired_locked(idx, st, "deadline_timer")
+            self._rearm_deadline_timer_locked()
+
     def _schedule_video_ack_locked(self, idx):
         st = self.frames.get(idx)
         if not st or st["ack_timer"] is not None or st.get("acked"):
@@ -356,17 +454,16 @@ class Gateway:
             if not st:
                 return
             st["ack_timer"] = None
+            if st.get("expired"):
+                return
+            if self._video_deadline_reached(st):
+                self._mark_video_expired_locked(idx, st, "deadline_timer")
+                self._rearm_deadline_timer_locked()
+                return
             if st.get("acked") or "done" in st:
                 self._send_video_ack_locked(idx, final=True)
                 return
-            age = time.monotonic() - st["first_mono"]
-            if age > self.args.video_deadline_ms / 1000.0 or st["ack_rounds"] >= 3:
-                st["expired"] = True
-                self.stats["video_expired"] += 1
-                self.stats["video_incomplete"] += 1
-                self._log({"event": "video_expired", "idx": idx,
-                           "got": len(st["parts"]), "total": st["total"],
-                           "age_ms": round(age * 1000.0, 2)})
+            if st["ack_rounds"] >= 3:
                 return
             self._send_video_ack_locked(idx, final=False)
             self._schedule_video_ack_locked(idx)
@@ -519,10 +616,6 @@ class Gateway:
                    "text": answer})
 
     # ---- ACK / feedback -----------------------------------------------
-    def _on_ack(self, p):
-        self.stats["acks"] += 1
-        self.buf.on_ack(p["qid"], p["cum"], p["bitmap"])
-
     def _on_ap_mac_event(self, evt):
         """Consume OW2 AP TX events for an answer chunk.
 
@@ -669,8 +762,6 @@ class Gateway:
                         self._on_fec(p)
                     elif t == "question":
                         self._on_question(p)
-                    elif t == "ack":
-                        self._on_ack(p)
                     elif t == "video_ack_req":
                         self._on_video_ack_req(p)
             self.buf.tick()

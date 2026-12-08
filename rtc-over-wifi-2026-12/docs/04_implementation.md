@@ -150,3 +150,16 @@
   单测 `fleet/test_reliable_mac_mode.py` 6 项通过。
 - **限制**：真实笔记本客户端 + 应用 ACK 的完整 E2E 仍待做（应用 ACK 仍被接受但不再是正确性依赖）。
   构建坑见 [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)。
+- **视频绝对 deadline（2026-12-08 晚）**：网关改为绝对时间——帧首片到达记 `deadline_mono =
+  t_first + 100 ms`，所有处理点（分片/FEC/完成）先查 `now >= deadline` 立即过期；
+  另设「最早 deadline 单次定时器」兜底无事件帧；完成但超期的帧不解码、不发 FrameAck，
+  计入 `video_late_dropped`（与 `video_expired` 区分）。位图仍按文档口径周期发送（40 ms），
+  与过期判定解耦。
+- **队列模型对齐（2026-12-08 晚）**：内核 `rtc_txq_max_pkts`（默认 500）实现 ns-3 MaxSize
+  的 tail drop（`dropped=1`）；agent 把 MAC 重试失败（`acked=0`）归一化为 `dropped=1`
+  （DroppedMpdu(retry-limit)）；加上 500 ms 寿命，仿真三种 drop 原因全部对齐。
+  审计（`wifi_dscp` 新增 `ampdu/amsdu` 字段）：文本/洪泛流量无 A-MSDU/A-MPDU 聚合，
+  事件与发送 1:1 闭合；同时修复 ACK 阶段无过滤（洪泛 58.7 万条→43 条）。
+  详见 [EXP-2026-12-08-MSDU-AUDIT-QUEUE.md](experiments/EXP-2026-12-08-MSDU-AUDIT-QUEUE.md)。
+- **应用 ACK 移除（2026-12-08 晚）**：客户端默认不发 `0x88B8`（`--app-ack` 可开），
+  网关不解析不计数——文本可靠性完全由 AP MAC 事件裁决，与仿真一致。

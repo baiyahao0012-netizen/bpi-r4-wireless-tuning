@@ -1,6 +1,6 @@
 --- a/net/mac80211/tx.c
 +++ b/net/mac80211/tx.c
-@@ -1358,6 +1358,35 @@
+@@ -1358,6 +1358,40 @@
  		IEEE80211_SKB_CB(skb)->control.enqueue_time = now;
  }
  
@@ -19,6 +19,11 @@
 +MODULE_PARM_DESC(rtc_txq_lifetime_ms,
 +		 "RTC-over-MAC TXQ lifetime in ms (0 disables, default 500)");
 +
++static int rtc_txq_max_pkts = 500;
++module_param(rtc_txq_max_pkts, int, 0644);
++MODULE_PARM_DESC(rtc_txq_max_pkts,
++		 "RTC-over-MAC TXQ packet cap (0 disables, default 500)");
++
 +static inline bool ieee80211_rtc_txq_expired(struct sk_buff *skb)
 +{
 +	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
@@ -36,7 +41,33 @@
  static u32 codel_skb_len_func(const struct sk_buff *skb)
  {
  	return skb->len;
-@@ -3903,6 +3932,12 @@
+@@ -1496,10 +1530,24 @@
+ 				IEEE80211_TX_CTL_REQ_TX_STATUS;
+ 			trace_wifi_dscp(WIFI_DSCP_DIR_TX, WIFI_DSCP_ENQ, dscp,
+ 					skb->len, skb, ktime_get_ns(), 0, 0,
+-					tag, 0, ktime_get_real_ns());
++					tag, 0, ktime_get_real_ns(),
++					!!(IEEE80211_SKB_CB(skb)->flags &
++					IEEE80211_TX_CTL_AMPDU),
++					!!(IEEE80211_SKB_CB(skb)->control.flags &
++					IEEE80211_TX_CTRL_AMSDU));
+ 		}
+ 	}
+ 
++	/* RTC: ns-3 WifiMacQueue MaxSize equivalent -- when the txq already
++	 * holds rtc_txq_max_pkts frames, reject the newcomer (tail drop) and
++	 * report dropped=1 via the TX status path, like a full MAC queue. */
++	if (rtc_txq_max_pkts > 0 &&
++	    txqi->txq.tid != IEEE80211_NUM_TIDS &&
++	    READ_ONCE(txqi->tin.backlog_packets) >= (u32)rtc_txq_max_pkts) {
++		ieee80211_free_txskb(&local->hw, skb);
++		return;
++	}
++
+ 	spin_lock_bh(&fq->lock);
+ 	/*
+ 	 * For management frames, don't really apply codel etc.,
+@@ -3903,6 +3951,12 @@
  			goto out;
  
  		skb = fq_tin_dequeue(fq, tin, fq_tin_dequeue_func);
@@ -49,3 +80,16 @@
  	}
  
  	if (!skb)
+@@ -3927,7 +3981,11 @@
+ 		if (dscp >= 0)
+ 			trace_wifi_dscp(WIFI_DSCP_DIR_TX, WIFI_DSCP_DEQ, dscp,
+ 					skb->len, skb, ktime_get_ns(), 0, 0,
+-					tag, 0, ktime_get_real_ns());
++					tag, 0, ktime_get_real_ns(),
++					!!(IEEE80211_SKB_CB(skb)->flags &
++					IEEE80211_TX_CTL_AMPDU),
++					!!(IEEE80211_SKB_CB(skb)->control.flags &
++					IEEE80211_TX_CTRL_AMSDU));
+ 	}
+ 
+ 	hdr = (struct ieee80211_hdr *)skb->data;

@@ -3,7 +3,8 @@
 **最后更新：2026-12-08**
 
 本文记录 OW2 `mac80211.ko`（含 `wifi_dscp` RTC 扩展与 500 ms TXQ 寿命）的完整可复现构建流程。
-产物：`mac80211.ko` md5 `dc8663959b172a46dd4bacdb48bdc3bd`，vermagic `6.6.73 SMP mod_unload aarch64`，
+产物：`mac80211.ko` md5 `7db32f9527dc15805f67a4e06faf5efe`（2026-12-08 第三版：500 ms 寿命 +
+`rtc_txq_max_pkts` 队列上限 + `ampdu/amsdu` 审计字段），vermagic `6.6.73 SMP mod_unload aarch64`，
 `__this_module=0x480`，未定义符号与 f452 完全一致。
 
 ## 1. 前提
@@ -56,7 +57,7 @@ cd $BD
 patch -p1 < .../354-wifi-mac80211-add-dscp-latency-tracepoint.patch
 python3 rtc-over-wifi-2026-12/fleet/apply_rtc_feedback.py $BD   # RTC EtherType/tag/dropped/ts_real
 patch -p1 < .../360-wdrr-private-scheduler.patch
-patch -p1 < rtc-over-wifi-2026-12/fleet/500-rtc-txq-lifetime.patch
+patch -p1 < rtc-over-wifi-2026-12/fleet/600-rtc-txq-queue-model.patch
 ```
 
 **注意**：`CONFIG_AUTOREMOVE` 默认为开，`compile` 结束会清空 `backports-6.12.6/`（只留 `.pkgdir` 与零字节 stamp）。

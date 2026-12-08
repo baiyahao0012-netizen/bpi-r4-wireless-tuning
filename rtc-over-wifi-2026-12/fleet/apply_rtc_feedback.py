@@ -157,10 +157,10 @@ TRACE_EVENT = tabs(r'''
 TRACE_EVENT(wifi_dscp,
     TP_PROTO(u8 dir, u8 stage, u8 dscp, u16 len,
          const void *skb, u64 ts, u8 acked, u8 retry,
-         u32 tag, u8 dropped, u64 ts_real),
+         u32 tag, u8 dropped, u64 ts_real, u8 ampdu, u8 amsdu),
 
     TP_ARGS(dir, stage, dscp, len, skb, ts, acked, retry,
-        tag, dropped, ts_real),
+        tag, dropped, ts_real, ampdu, amsdu),
 
     TP_STRUCT__entry(
         __field(u8, dir)
@@ -174,6 +174,8 @@ TRACE_EVENT(wifi_dscp,
         __field(u32, tag)
         __field(u8, dropped)
         __field(u64, ts_real)
+        __field(u8, ampdu)
+        __field(u8, amsdu)
     ),
 
     TP_fast_assign(
@@ -188,12 +190,15 @@ TRACE_EVENT(wifi_dscp,
         __entry->tag = tag;
         __entry->dropped = dropped;
         __entry->ts_real = ts_real;
+        __entry->ampdu = ampdu;
+        __entry->amsdu = amsdu;
     ),
 
-    TP_printk("dir=%u stage=%u dscp=0x%02x len=%u skb=%p ts=%llu acked=%u retry=%u tag=%u dropped=%u ts_real=%llu",
+    TP_printk("dir=%u stage=%u dscp=0x%02x len=%u skb=%p ts=%llu acked=%u retry=%u tag=%u dropped=%u ts_real=%llu ampdu=%u amsdu=%u",
           __entry->dir, __entry->stage, __entry->dscp, __entry->len,
           __entry->skb, __entry->ts, __entry->acked, __entry->retry,
-          __entry->tag, __entry->dropped, __entry->ts_real)
+          __entry->tag, __entry->dropped, __entry->ts_real,
+          __entry->ampdu, __entry->amsdu)
 );
 ''')
 
@@ -216,7 +221,11 @@ if (trace_wifi_dscp_enabled()) {
             IEEE80211_TX_CTL_REQ_TX_STATUS;
         trace_wifi_dscp(WIFI_DSCP_DIR_TX, WIFI_DSCP_ENQ, dscp,
                 skb->len, skb, ktime_get_ns(), 0, 0,
-                tag, 0, ktime_get_real_ns());
+                tag, 0, ktime_get_real_ns(),
+                !!(IEEE80211_SKB_CB(skb)->flags &
+                   IEEE80211_TX_CTL_AMPDU),
+                !!(IEEE80211_SKB_CB(skb)->control.flags &
+                   IEEE80211_TX_CTRL_AMSDU));
     }
 }
 ''')
@@ -238,7 +247,11 @@ if (trace_wifi_dscp_enabled()) {
     if (dscp >= 0)
         trace_wifi_dscp(WIFI_DSCP_DIR_TX, WIFI_DSCP_DEQ, dscp,
                 skb->len, skb, ktime_get_ns(), 0, 0,
-                tag, 0, ktime_get_real_ns());
+                tag, 0, ktime_get_real_ns(),
+                !!(IEEE80211_SKB_CB(skb)->flags &
+                   IEEE80211_TX_CTL_AMPDU),
+                !!(IEEE80211_SKB_CB(skb)->control.flags &
+                   IEEE80211_TX_CTRL_AMSDU));
 }
 ''')
 
@@ -262,7 +275,7 @@ if (trace_wifi_dscp_enabled()) {
         trace_wifi_dscp(WIFI_DSCP_DIR_RX, WIFI_DSCP_RX, dscp,
                 rx->skb->len, rx->skb,
                 ktime_get_ns(), 0, 0,
-                tag, 0, ktime_get_real_ns());
+                tag, 0, ktime_get_real_ns(), 0, 0);
 }
 ''')
 
@@ -285,18 +298,21 @@ if (trace_wifi_dscp_enabled()) {
     if (dscp)
         trace_wifi_dscp(WIFI_DSCP_DIR_RX, WIFI_DSCP_RX, dscp,
                 skb->len, skb, ktime_get_ns(), 0, 0,
-                tag, 0, ktime_get_real_ns());
+                tag, 0, ktime_get_real_ns(), 0, 0);
 }
 ''')
 
 ACK = tabs(r'''
 if (trace_wifi_dscp_enabled() && skb->len >= sizeof(__le16) &&
+    (info->flags & IEEE80211_TX_CTL_REQ_TX_STATUS) &&
     ((info->flags & IEEE80211_TX_CTL_HW_80211_ENCAP) ||
      ieee80211_is_data(hdr->frame_control)))
     trace_wifi_dscp(WIFI_DSCP_DIR_TX, WIFI_DSCP_ACK, 0, skb->len,
             skb, ktime_get_ns(), acked,
             (u8)min_t(int, retry_count, U8_MAX), 0,
-            dropped ? 1 : 0, ktime_get_real_ns());
+            dropped ? 1 : 0, ktime_get_real_ns(),
+            !!(info->flags & IEEE80211_TX_CTL_AMPDU),
+            !!(info->control.flags & IEEE80211_TX_CTRL_AMSDU));
 ''')
 
 FILES = ["ieee80211_i.h", "trace.h", "tx.c", "rx.c", "status.c"]

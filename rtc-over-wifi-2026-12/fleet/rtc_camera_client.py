@@ -344,7 +344,8 @@ class CameraClient:
             if not dup:
                 seen.add(seq)
         if dup:
-            self._ack(qid)
+            if self.args.app_ack:
+                self._ack(qid)
             return
         now = time.perf_counter_ns()
         if info["first"] is None:
@@ -362,7 +363,8 @@ class CameraClient:
             # keep them by sequence number and join in order at FINAL.
             info["texts"][seq] = p["text"]
         self.stats["answers"] += 1
-        self._ack(qid)
+        if self.args.app_ack:
+            self._ack(qid)
         if p["flags"] & P.FLAG_FINAL:
             text = "".join(info["texts"][i]
                            for i in sorted(info["texts"]))
@@ -959,6 +961,9 @@ def main():
     ap.add_argument("--gop", type=int, default=25,
                     help="H.264 keyframe interval in frames (25 = 1 s @ 25 fps)")
     ap.add_argument("--video-deadline-ms", type=float, default=100.0)
+    ap.add_argument("--app-ack", dest="app_ack", action="store_true",
+                    default=False,
+                    help="发送应用层 ACK(0x88B8)；仿真口径默认不发")
     ap.add_argument("--video-rto-ms", type=float, default=0.0,
                     help="wait this long after first missing fragment before RTX")
     ap.add_argument("--video-pto-ms", type=float, default=50.0,

@@ -411,6 +411,11 @@ int main(int argc, char **argv)
         ev.frame_len = (uint16_t)len;
         ev.dir = (uint8_t)dir;
         ev.stage = (uint8_t)stage;
+        /* ns-3 semantics: a MAC tx that fails after the retry limit is a
+         * DroppedMpdu(retry-limit).  Normalize failed ACKs to dropped=1 so
+         * the gateway sees the same three drop reasons as the simulation. */
+        if (stage == 2 && !acked)
+            dropped = 1;
         ev.acked = (uint8_t)acked;
         ev.dropped = (uint8_t)dropped;
         ev.retry = (uint8_t)retry;

@@ -88,6 +88,11 @@ RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集
   （ACK→删缓冲，drop→立即重发 ≤8 次）；`--text-watchdog-ms` 仅事件通道兜底（0=纯仿真）。
   真机：干净信道 10 问=10 次发送；洪泛 28 drops→26 立即重发、2 条预算耗尽 expired。
   真实客户端 E2E 仍待做。
+- **视频绝对 deadline + 队列模型 + 审计（2026-12-08 晚）**：帧 deadline=t_first+100 ms 事件驱动、
+  最早 deadline 单次定时器兜底、超期完成帧 `video_late_dropped`；`rtc_txq_max_pkts=500`
+  tail drop + agent `acked=0→dropped=1` 归一化（仿真三种 drop 原因齐）；`ampdu/amsdu` 审计
+  结论：当前配置无聚合、事件 1:1；修复 ACK 阶段无过滤（58.7 万→43 行）。
+  应用 ACK 默认移除（`--app-ack` 可开）。OW2 模块 md5 `7db32f95…`。
 - 100/100 回答作为 T1 系统联调结果（53 正确、67 格式）。
 
 ### 已完成但尚未验证 / 口径受限
