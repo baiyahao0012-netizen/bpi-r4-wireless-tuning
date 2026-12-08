@@ -66,3 +66,25 @@
 - 笔记本 USB OBSS STA 仍在 OW4 的 2.4G `OBSS-LOAD`（跨频，不构成 5G 同频干扰），
   如需完整 4 STA 同频，需要把笔记本 USB 也切到 `OBSS-LOAD5`。
 - 仿真信道号在交付材料中未记录，按 ns-3 默认取 ch36/20MHz；报告口径如此注明。
+
+## 5. OW4 刷合并固件与 OBSS 容量实测（2026-12-09 凌晨）
+
+- **刷机**：OW4（同板型 BPI-R4 2.5GE PoE）刷入与 OW1/2/3 相同的合并 FIT
+  （p7 前 33,168 扇区，md5 `478d3eae…`；官方 FIT 备份 `/overlay/rtc_backup_20261208/ow4_fit_official.bin`，
+  md5 `3c5442cc…`，可回滚）；合并模块解压到 `/lib/modules`（mac80211.ko `f452c68c…`）。
+  重启后合并内核（`6.6.73 #2 SMP`）、`wifi_dscp` tracepoint、OBSS-LOAD5/ch36 AP、
+  fq_codel、overlay 配置全部正常。
+- **容量实测（关键）**：关联容量 8 个 STA 达成（OW1 8 vif 全部 Connected），
+  但**数据面并发**：3 个 → 3/3 全通（多次、稳定）；4 个 → 3/4（每次随机一个 STA
+  "半死"：关联正常、AP 不回 ARP）；5/6 个 → 2/5、3/6。结论：**该硬件（mt7996）的
+  多 STA 数据面有效并发为 3（4 偶发）**，与固件版本关系不大（官方固件为 3 稳定/4 半死）。
+  限制不在"关联"而在于同 radio 多 STA 的数据面，AP 侧与 STA 侧同源。
+- **最终 OBSS 配置**：OW1 仅启用 3 个 STA（`.150=obss_sta`、`.154=obss_sta5`、
+  `.157=obss_sta8`），策略路由表 200/204/207；`obss_flows.py` 12 条流/9 类业务
+  按 3 STA 分配（.150 视频通话+email+web+后台上传，.154 游戏+文件+后台下载，
+  .157 视频上下行；video 端口改 6005/6105 避免误匹配 laptop 端口）。
+- **STA 供给口径（与用户确认）**：能提供同频额外 STA 的只有 OW1 的多 vif（合成背景
+  负载，空口行为与真实 STA 相同：独立 MAC/关联/EDCA/速率自适应；差异是共享一个射频、
+  RSSI 相同）+ 笔记本外插网卡（1 个真实终端）。OW3 不能提供（radio1 是 AI 主链路，
+  radio0 为 2.4G 跨频）；OW2 不能提供（无线是 RTC AP 本身）。笔记本 USB 若连
+  `OBSS-LOAD5` 会占用第 4 个并发名额，可能挤掉一个 OW1 STA——默认不启用。

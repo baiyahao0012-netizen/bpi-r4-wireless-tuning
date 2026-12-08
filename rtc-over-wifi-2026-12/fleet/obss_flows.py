@@ -33,13 +33,18 @@ OW1 = "192.168.240.11"
 BASE_MBPS = 49.512
 
 # name, direction, transport, ow1_ip, port, base Mbps
+# 3-STA OBSS layout (measured data-plane concurrency on this hardware is 3;
+# a 4th concurrent STA intermittently goes half-dead).  Historical IPs:
+#   .150 video-call + email + web + bg-upload, .154 gaming + file + bg-dl,
+#   .157 video dl/ul.  laptop USB (6003/6103) is an optional extra STA and is
+#   intentionally not assigned here.
 CLASSES = [
     ("video_call_dl", "dl", "udp", "192.168.2.150", 6001, 2.0),
     ("video_call_ul", "ul", "udp", "192.168.2.150", 6101, 2.0),
     ("gaming_dl", "dl", "udp", "192.168.2.154", 6002, 0.128),
     ("gaming_ul", "ul", "udp", "192.168.2.154", 6102, 0.128),
-    ("video_dl", "dl", "udp", "192.168.2.157", 6003, 10.0),
-    ("video_ul", "ul", "udp", "192.168.2.157", 6103, 10.0),
+    ("video_dl", "dl", "udp", "192.168.2.157", 6005, 10.0),
+    ("video_ul", "ul", "udp", "192.168.2.157", 6105, 10.0),
     ("file_upload_ul", "ul", "tcp", "192.168.2.154", 6201, 4.0),
     ("email_dl", "dl", "tcp", "192.168.2.150", 6203, 0.128),
     ("email_ul", "ul", "tcp", "192.168.2.150", 6202, 0.128),
@@ -48,7 +53,7 @@ CLASSES = [
     ("bg_download_dl", "dl", "udp", "192.168.2.154", 6004, 10.0),
 ]
 
-N_PKTS = {6001: 1, 6101: 1, 6002: 1, 6102: 1, 6003: 2, 6103: 2,
+N_PKTS = {6001: 1, 6101: 1, 6002: 1, 6102: 1, 6005: 2, 6105: 2,
           6104: 2, 6004: 2}
 
 
