@@ -235,7 +235,14 @@ TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适
   已再次 `brctl delif br-lan phy0.1-sta0`。**重启后必须检查**；尚未持久化。
 - preflight 现在检查 OW2 时钟；OW2 合并内核需 `--allow-ow2-merged`。
 
-## 25. AP/VLAN 4addr 回声：尝试修复但需架构调整（未解决）
+## 25. AP/VLAN 4addr 回声：尝试修复但需架构调整（2026-12-08 已定位，非 4addr 回声）
+
+> **2026-12-08 更新**：探点实测证明"每帧 2×"不是 4addr 协议回声，而是 OW3 桥对桥后
+> MAC（40:c2）FDB 过期后的**未知单播泛洪回灌空口**；OW2 入口过滤挡住二次回弹。
+> 两组对照见 [experiments/EXP-2026-12-08-FLOOD-ECHO.md](experiments/EXP-2026-12-FLOOD-ECHO.md)。
+> 当前稳定 T2 下 ENQ:发送 = 1:1，无 2×；真实客户端持续流量下不会发生。残留风险是
+> OW2 br-lan 的 ap0+ap0.sta1 双端口结构，后续可评估移出父口。以下为原始记录。
+
 
 - OW3 STA 与 OW2 AP/VLAN 均 `4addr: on`，OW3 站点挂在 `phy0.0-ap0.sta1`；
 - 移除 AP/VLAN 会断 OW3；移除普通 AP 后重复仍在；
