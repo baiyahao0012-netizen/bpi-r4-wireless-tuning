@@ -13,6 +13,8 @@ import json
 import os
 import queue
 import socket
+import statistics
+import collections
 import struct
 import sys
 import threading
@@ -57,6 +59,7 @@ class Gateway:
         self.q_lock = threading.Lock()
         self.stop = False
         self._deadline_timer = None
+        self._skew_samples = collections.deque(maxlen=64)
         self.stats = {"video_frames": 0, "video_incomplete": 0,
                       "video_frags": 0, "video_bytes": 0,
                       "video_decoded": 0, "frame_acks": 0,
@@ -390,20 +393,34 @@ class Gateway:
     def _video_deadline_from_send(self, t_send_ns, now_mono):
         """Simulation-equivalent deadline: frame send(encode) time + DDL.
 
-        Uses the sender's RTCP t_send_ns when the host clocks are synced
-        (offset within 2 s); otherwise falls back to first-arrival + DDL.
+        If the sender clock is already within 50 ms of the gateway clock the
+        RTCP t_send_ns is used directly.  Otherwise the per-frame skew
+        (gateway wall clock - t_send) is tracked and its median is used to
+        compensate the sender clock, so exact cross-host NTP is not required
+        (the residual error is ~the one-way transport jitter, a few ms).
+        Falls back to arrival+DDL for the first few frames of a run and if
+        t_send is absent.
         """
         ddl = self.args.video_deadline_ms / 1000.0
+        ddl_ns = int(ddl * 1e9)
         try:
             t_send = int(t_send_ns or 0)
         except (TypeError, ValueError):
             t_send = 0
-        if t_send > 0:
-            skew_ns = time.time_ns() - t_send
-            if abs(skew_ns) < 2_000_000_000:
-                self.stats["video_deadline_encode_base"] += 1
-                return now_mono + (t_send + int(ddl * 1e9) -
-                                   time.time_ns()) / 1e9
+        if t_send <= 0:
+            self.stats["video_deadline_arrival_base"] += 1
+            return now_mono + ddl
+        now_ns = time.time_ns()
+        skew_ns = now_ns - t_send
+        if abs(skew_ns) < 50_000_000:
+            self.stats["video_deadline_encode_base"] += 1
+            return now_mono + (t_send + ddl_ns - now_ns) / 1e9
+        samples = self._skew_samples
+        samples.append(skew_ns)
+        if len(samples) >= 5:
+            med = statistics.median(samples)
+            self.stats["video_deadline_encode_base"] += 1
+            return now_mono + (t_send + ddl_ns - (now_ns - med)) / 1e9
         self.stats["video_deadline_arrival_base"] += 1
         return now_mono + ddl
 
