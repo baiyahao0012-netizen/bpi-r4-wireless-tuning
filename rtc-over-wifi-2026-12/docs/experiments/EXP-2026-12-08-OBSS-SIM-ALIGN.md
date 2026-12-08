@@ -346,16 +346,19 @@ tracepoint**（tag/dropped/ts_real，只缺 ampdu/amsdu 审计字段，agent 解
 
 **要求路线**：笔记本—有线—OW3—无线(ch36)—OW2—有线—OW1—有线—Orin。
 
-### 13.1 偏差：OW1 不在当前主链路数据路径上
+### 13.1 结论修正：接线正确，是 OW1 内置交换机硬件直通（bridge offload）
 
-逐跳计数实测（传统 RTC-over-UDP 10 s / L2 10 s 两组一致）：
-OW3 lan2 rx≈9.0 MB → OW3 sta0 tx≈9.0 MB（空口 ✓）→ OW2 sta1 rx≈9.0 MB →
-OW2 lan2 tx≈9.0 MB → **Orin eno1 rx≈8.9 MB ✓，而 OW1 全部端口合计 <5 KB**；
-OW1 自身 ping .12/.20 的全部流量也只从 **lan2** 出（4952 B 增量，其余口为 0）。
-结论：当前接线是"共享交换机段"（OW2 lan2 与 Orin 经交换机直通），**并非文档
-T2 的点对点 OW2↔OW1↔Orin**（12-07 后为 OW4 实验动过线未复原）。
-影响：无线段完整、四类指标（CCA/retry/主链路吞吐）口径不受影响；但 OW1 环节
-缺失，需要在 OW1 上做的观察/整形不会有流量经过。**修复=按上图重新接线**。
+初判"接线错误、OW1 被旁路"**不成立**（用户确认线路一直正常）。断口矩阵实测：
+Orin eno1 down → OW1 lan3 carrier 掉；OW1 lan3 down → Orin eno1 carrier 掉
+（点对点确证）；OW2 lan2 down 不影响任何对端口。OW2→Orin 打流时 OW1 lan2 rx
+仅 ~60 B，端口装 tc clsact 也无效。结论：**OW2 lan2→OW1 lan2 与 OW1 lan3→Orin
+的点对点接线与文档一致；数据在 OW1 的 mt7531 DSA 交换机内以硬件桥转发
+（lan2↔lan3 ASIC 直通），不经过 OW1 的 Linux/CPU**，所以软件计数器近乎为 0。
+- 物理路线 = 规定路线 ✓；四类指标（空口段）口径不受影响 ✓。
+- 副作用：OW1 上的软件手段对直通流量无效（如 rtc_guard 拦不住 lan2↔lan3；
+  L2 隔离实际由在 CPU 路径上的 OW3 guard 提供，功能正常）；如需流量经过
+  OW1 软件栈（观测/整形），需拆 VLAN/改路由等 Topology 变更，暂不做。
+- 排查方法记录：端口闪断+对端载波矩阵；tc clsact 不能破坏该 offload。
 
 ### 13.2 污染源（已排除）：Orin 遗留 l2echo.py 回显进程
 
