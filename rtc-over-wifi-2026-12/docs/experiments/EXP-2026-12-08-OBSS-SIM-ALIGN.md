@@ -286,3 +286,35 @@
   另有两条边界：8 次重发预算上限、事件通道丢失时 watchdog=0 无兜底。
 - 数据：`D:\Download\m_{t,l}_{on,off}_client.json`；Orin `/tmp/m_*_ledger.jsonl`、
   `/tmp/m_t_{on,off}_gw.log`。
+
+## 11. 视频重传复用文本 MAC 事件机制（OW3 agent 启用 + 帧龄保护）
+
+**背景**：L2 视频可靠性 = FEC + 网关 bitmap/PTO；0.15× 下 PTO 过期上千次，FEC 10+1
+只能补 285 分片。文本的"MAC 事件驱动重传"早已支持视频分片：客户端默认
+`--mac-feedback`（监听 `192.168.240.10:9999`），OW3 内核 f452 **已带 RTC 扩展
+tracepoint**（tag/dropped/ts_real，只缺 ampdu/amsdu 审计字段，agent 解析兼容），
+`rtc_fb_agent --role ow3 --filter1 video` 即可。此前实验从未在 OW3 起 agent，
+`video_mac_*` 全为 0。
+
+| 0.15× L2 组（FEC 10+1） | M4 无 MAC 重传 | M5 直接复用 | M6 +帧龄保护 |
+|---|---:|---:|---:|
+| video_mac_dropped（OW3 事件） | 0 | 14,643 | 6,615 |
+| 实际即时补发 / 被抑制（过期） | — | 14,296 / 0 | **137 / 6,478** |
+| 主链路 offered→delivered | 4.68→4.20（89.6%） | 5.87→4.27（72.6%） | **4.67→4.44（95.2%）** |
+| 完成回答 / 格式 | 4/12，8/12 | 2/11，7/11 | **7/12，12/12** |
+| TTFT p50 | 1868 ms | 1023 ms* | 1624 ms |
+
+（*M5 TTFT 样本仅来自少量完成题，不可比。）
+
+- **结论**：机制可以复用，但必须带约束——(1) 无约束复用会把每个 MAC drop 都即时
+  补发（含已过期帧的分片），offer +33%、正确率反而降到 2/11，重传风暴加剧拥塞；
+  (2) 在 `_handle_video_mac_event` 加"帧龄 > video_deadline_ms 不再补发"后，
+  6,478 个过期分片被抑制、只补 137 个有效分片，**正确率 7/12、格式 12/12，
+  大幅优于不启用 MAC 重传的 4/12**。与 FEC/PTO 互补：FEC 兜未知丢失、MAC 事件
+  补"首跳已知失败"、bitmap/PTO 做端到端兜底。
+- 备注：传统臂的"重传"实况——UDP 视频裸发无重传（0.15× 无损靠信道余量；
+  0.3× 时 6.6% 丢包无一次补发）；TCP/WS 视频靠内核 TCP（ARQ+拥塞控制整体，
+  不能在 L2 上直接复用）。
+- 代码：`fleet/rtc_camera_client.py`（帧龄保护）；OW3 `/tmp/rtc_fb_agent`
+  `--role ow3 --dest 192.168.240.10:9999 --filter1 video` + tracepoint enable。
+- 数据：`D:\Download\m_l_macfb{,2}_client.json`；Orin `/tmp/m_l_macfb{,2}_ledger.jsonl`。

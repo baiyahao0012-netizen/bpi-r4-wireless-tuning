@@ -846,6 +846,14 @@ class CameraClient:
                 self.stats["video_mac_dropped"] += 1
             else:
                 self.stats["video_mac_failed"] += 1
+            # A frame older than the video deadline is useless to the
+            # gateway (t_encode + DDL already passed): do not amplify the
+            # congestion by resending its fragments.
+            age_ms = (time.monotonic_ns() - st["sent_ns"]) / 1e6
+            if age_ms > self.args.video_deadline_ms:
+                self.stats["video_mac_retx_stale"] = (
+                    self.stats.get("video_mac_retx_stale", 0) + 1)
+                return
             counts = st.setdefault("mac_retx_count", {})
             if counts.get(fi, 0) >= self.args.video_max_rounds:
                 return
