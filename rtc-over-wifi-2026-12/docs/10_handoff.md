@@ -83,6 +83,11 @@ RTC/实时视频问答在 Wi-Fi 上的传输研究。终端（笔记本）采集
   `rtc_txq_lifetime_ms` 默认 500（0=关闭）。构建见
   [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)，实验见
   [EXP-2026-12-08-OW2-TXQ-500MS.md](experiments/EXP-2026-12-08-OW2-TXQ-500MS.md)。
+- **文本可靠改为仿真口径（2026-12-08）**：`ReliableBuffer.mac_reliable` 模式（网关默认，
+  `--text-app-reliable` 回旧口径）：无应用 ACK / 无 RTO，AP MAC 事件唯一裁决
+  （ACK→删缓冲，drop→立即重发 ≤8 次）；`--text-watchdog-ms` 仅事件通道兜底（0=纯仿真）。
+  真机：干净信道 10 问=10 次发送；洪泛 28 drops→26 立即重发、2 条预算耗尽 expired。
+  真实客户端 E2E 仍待做。
 - 100/100 回答作为 T1 系统联调结果（53 正确、67 格式）。
 
 ### 已完成但尚未验证 / 口径受限

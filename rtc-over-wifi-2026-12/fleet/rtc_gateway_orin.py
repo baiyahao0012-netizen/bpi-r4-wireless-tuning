@@ -81,7 +81,9 @@ class Gateway:
         # initial transmission (max_sends = 1 + 8 = 9).
         self.buf = ReliableBuffer(depth=64, rto_ms=args.rto_ms, max_sends=9,
                                   on_send=self._send_answer_frame,
-                                  ledger_path=args.answer_ledger)
+                                  ledger_path=args.answer_ledger,
+                                  mac_reliable=args.text_mac_reliable,
+                                  watchdog_ms=args.text_watchdog_ms)
 
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -92,6 +94,9 @@ class Gateway:
         self.ap_enq = {}
         self.ap_deq = {}
         self.mac_feedback = getattr(args, "mac_feedback", True)
+        if getattr(args, "text_mac_reliable", True) and not self.mac_feedback:
+            print("WARNING: --text-mac-reliable 需要 MAC 反馈；"
+                  "--no-mac-feedback 下只会触发看门狗重发", flush=True)
         # Do not filter MAC events by t_real: OW2/OW1 clocks may be unsynced
         # after a reflash.  Duplicates/reordering are handled by event seq.
         self.fb_receiver = FeedbackReceiver(max_age_ms=0.0)
@@ -696,6 +701,14 @@ def main():
                          "vLLM prefix-cache reuse between experiment arms")
     ap.add_argument("--http-timeout", type=float, default=120.0)
     ap.add_argument("--rto-ms", type=float, default=300.0)
+    ap.add_argument("--text-mac-reliable", dest="text_mac_reliable",
+                    action="store_true", default=True,
+                    help="仿真口径（默认）：AP MAC ACK/drop 唯一裁决，无需应用 ACK")
+    ap.add_argument("--text-app-reliable", dest="text_mac_reliable",
+                    action="store_false",
+                    help="旧口径：应用 ACK(0x88B8)+RTO 为最终裁决，MAC 事件只做快路径")
+    ap.add_argument("--text-watchdog-ms", type=float, default=2000.0,
+                    help="mac 口径下事件通道失效的兜底重发间隔（0=关闭，纯仿真语义）")
     ap.add_argument("--video-ack-drop-first", type=int, default=0,
                     help="test-only: drop the first K scheduled video "
                          "bitmaps per frame to exercise the client PTO")

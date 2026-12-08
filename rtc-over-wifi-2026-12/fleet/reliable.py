@@ -20,7 +20,8 @@ import time
 
 class ReliableBuffer:
     def __init__(self, depth=64, rto_ms=400.0, max_sends=9,
-                 on_send=None, ledger_path=None, mac_rto_ms=None):
+                 on_send=None, ledger_path=None, mac_rto_ms=None,
+                 mac_reliable=False, watchdog_ms=2000.0):
         self.depth = depth
         self.rto = rto_ms / 1000.0
         # After the AP reports a successful MAC TX, wait longer for the
@@ -31,11 +32,21 @@ class ReliableBuffer:
                         / 1000.0)
         self.max_sends = max_sends
         self.on_send = on_send
+        # Simulation-equivalent text reliability (ns-3 AiTextRetransmit):
+        # no application ACK, no RTO retransmission -- the AP's per-MPDU
+        # MAC result is authoritative: AckedMpdu -> drop from buffer,
+        # DroppedMpdu/MacTxDrop -> resend immediately (<= 8 times).
+        # watchdog_ms is an engineering failsafe for the trace->agent->UDP
+        # path (the simulation observes its own trace in-process, so it has
+        # no events to lose); 0 disables it and is pure simulation semantics.
+        self.mac_reliable = mac_reliable
+        self.watchdog = watchdog_ms / 1000.0
         self.lock = threading.RLock()
         self.chunks = {}          # (qid, seq) -> dict
         self.order = []           # insertion order for eviction
         self.stats = {"sent": 0, "acked": 0, "retx": 0, "expired": 0,
-                      "evicted": 0, "dup_ack": 0}
+                      "evicted": 0, "dup_ack": 0,
+                      "mac_delivered": 0, "watchdog": 0}
         self.ledger = open(ledger_path, "a", buffering=1,
                            encoding="utf-8") if ledger_path else None
 
@@ -65,6 +76,7 @@ class ReliableBuffer:
                 return False
             rec["sends"] += 1
             rec["last"] = time.monotonic_ns()
+            rec["last_event"] = rec["last"]
             # A new transmission needs a new AP ACK before it can suppress
             # the application-layer RTO.
             rec["mac_acked"] = False
@@ -109,6 +121,7 @@ class ReliableBuffer:
                 return False
             rec["mac_pending"] = True
             rec["mac_enq_t"] = time.monotonic_ns()
+            rec["last_event"] = rec["mac_enq_t"]
             self._log({"event": "mac_enq", "qid": key[0], "seq": key[1]})
             return True
 
@@ -119,37 +132,71 @@ class ReliableBuffer:
             if rec is None:
                 return False
             rec["mac_deq_t"] = time.monotonic_ns()
+            rec["last_event"] = rec["mac_deq_t"]
             self._log({"event": "mac_deq", "qid": key[0], "seq": key[1]})
             return True
 
     def on_mac_ack(self, key, acked=True):
         """Use the AP MAC result for this chunk.
 
-        Success suppresses the short application RTO while the app ACK is in
-        flight; failure/drop triggers an immediate resend.  The final state is
-        still decided by ``on_ack`` / ``tick``.
+        mac_reliable mode (simulation semantics): AckedMpdu deletes the
+        chunk immediately; DroppedMpdu/MacTxDrop triggers an immediate
+        resend.  Legacy mode: success suppresses the short application RTO
+        while the app ACK is in flight; the final state is still decided by
+        ``on_ack`` / ``tick``.
         """
         with self.lock:
             rec = self.chunks.get(key)
             if rec is None:
                 return False
             if acked:
+                if self.mac_reliable:
+                    self.chunks.pop(key, None)
+                    self.order.remove(key)
+                    rec["acked"] = True
+                    self.stats["mac_delivered"] += 1
+                    self._log({"event": "mac_delivered", "qid": key[0],
+                               "seq": key[1], "attempts": rec["sends"],
+                               "rtt_ms": round((time.monotonic_ns() -
+                                                rec["first"]) / 1e6, 1)})
+                    return True
                 rec["mac_acked"] = True
                 rec["mac_ack_t"] = time.monotonic_ns()
                 rec["mac_pending"] = False
+                rec["last_event"] = rec["mac_ack_t"]
                 self._log({"event": "mac_acked", "qid": key[0],
                            "seq": key[1], "attempts": rec["sends"]})
                 return True
         return self.retry_now(key)
 
     def tick(self):
-        """Return frames to resend; expire chunks past max_sends."""
+        """Return frames to resend; expire chunks past max_sends.
+
+        In mac_reliable mode there is no RTO retransmission: resends happen
+        only on AP MAC drop events (or the optional watchdog failsafe when
+        no MAC event arrives at all inside the watchdog window).
+        """
         now = time.monotonic_ns()
         out = []
         with self.lock:
             for key in list(self.order):
                 rec = self.chunks.get(key)
                 if rec is None:
+                    continue
+                if self.mac_reliable:
+                    if (self.watchdog > 0
+                            and now - rec.get("last_event", rec["last"])
+                            >= self.watchdog * 1e9):
+                        if rec["sends"] >= self.max_sends:
+                            self.chunks.pop(key, None)
+                            self.order.remove(key)
+                            self.stats["expired"] += 1
+                            self._log({"event": "expired", "qid": key[0],
+                                       "seq": key[1],
+                                       "attempts": rec["sends"]})
+                            continue
+                        self.stats["watchdog"] += 1
+                        out.append(key)
                     continue
                 if now - rec["last"] < self.rto * 1e9:
                     continue

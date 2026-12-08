@@ -37,6 +37,9 @@
 - **2026-12-08 已完成（文本方向）**：OW2 mac80211 **500 ms TXQ 寿命** + `wifi_dscp dropped=1`
   → agent → 网关 `retry_now` 真机闭环（53 drops / 49 立即重发，见
   [experiments/EXP-2026-12-08-OW2-TXQ-500MS.md](experiments/EXP-2026-12-08-OW2-TXQ-500MS.md)）。
+  同日实现**仿真口径文本可靠**（`ReliableBuffer.mac_reliable`，网关默认）：无应用 ACK / 无 RTO，
+  MAC 事件唯一裁决；干净信道 10 问=10 次发送，洪泛下 drop→立即重发、预算 9 次后 expired。
+  `--text-watchdog-ms` 仅作事件通道兜底（0=纯仿真）；`--text-app-reliable` 可回旧口径。
 - 待做：真实笔记本客户端 30–60 s 正常/强制丢首图测试；文本「丢弃反馈前不重发」半边
   也需真实客户端 + 应用 ACK 的 E2E；再评估 100→150 ms 敏感性（仅研究，不混主结果）。
 

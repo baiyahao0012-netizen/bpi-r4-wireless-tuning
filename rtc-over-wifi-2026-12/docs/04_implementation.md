@@ -142,5 +142,11 @@
 - **验证**（`param=3 ms` 测试）：UDP 洪泛 746,941 包/8 s 下，OW2 产生 53 个 `dropped=1`，
   网关 49 次 `ap_mac_retx` 立即重发，agent 心跳 60/30 s；恢复 `param=500`。
   详见 [experiments/EXP-2026-12-08-OW2-TXQ-500MS.md](experiments/EXP-2026-12-08-OW2-TXQ-500MS.md)。
-- **限制**：本次验证「到期→丢弃→反馈→立即重发」半边；「反馈前不重发（mac_pending 抑制短 RTO）」
-  仍需真实客户端 + 应用 ACK 的 E2E。构建坑见 [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)。
+- **仿真口径文本可靠（2026-12-08 追加）**：`ReliableBuffer` 新增 `mac_reliable` 模式（网关默认）：
+  无应用 ACK、无 RTO 重发；`AckedMpdu → 删缓冲`、`DroppedMpdu/MacTxDrop → 立即重发（≤8 次）`；
+  `--text-watchdog-ms`（默认 2000）仅为 trace→agent→UDP 事件通道的兜底（0=纯仿真）；
+  `--text-app-reliable` 可回旧口径。真机：干净信道 10 问 = 恰好 10 次发送（旧口径 90 次）；
+  洪泛下 28 drops → 26 次立即重发、8 条投递（attempts 1–3）、2 条预算耗尽 expired。
+  单测 `fleet/test_reliable_mac_mode.py` 6 项通过。
+- **限制**：真实笔记本客户端 + 应用 ACK 的完整 E2E 仍待做（应用 ACK 仍被接受但不再是正确性依赖）。
+  构建坑见 [13_ow2_mac80211_build.md](13_ow2_mac80211_build.md)。
