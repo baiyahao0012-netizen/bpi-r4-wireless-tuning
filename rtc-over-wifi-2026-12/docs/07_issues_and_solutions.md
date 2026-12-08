@@ -284,6 +284,21 @@ TX 恢复 114.7–143.3 Mbps。注意：这是固定 MCS，不是生产级自适
 **AP↔算力平台假设**：OW2↔OW1↔Orin 为有线 1GbE，实测 0% 丢包、
 RTT 0.565–0.9 ms；分析上按**无损、零延时**处理，只关注 2.4G AP↔STA 与 AP 内部 AQM。
 
+## 26b. 5G 迁移中的运行时坑（2026-12-08/09）
+
+- **OW4 `wifi up radio1` 后 192.168.2.1 消失**：官方固件上运行时重载无线（radio1 + 新 AP
+  section）导致 netifd 无线重配失败——2.4G AP 的 beacon 仍在发（STA 仍显示 Connected），
+  但 obss 网络接口丢失；`192.168.1.1` 有线管理与 LuCI 一直正常，SSH（dropbear）
+  一度不响应。**断电重启后自愈**（配置本身正确）。教训：这类设备优先"改 uci + 重启"，
+  避免运行时 `wifi up` 新频段 section。
+- **OW1 netifd 多 STA 绑定错乱**：8 个同频 STA section 在 `wifi down/up` 后出现
+  IP 绑错 vif/关联轮换。正确做法：只启用实验所需的 3 个 STA（`.150=obss_sta`、
+  `.154=obss_sta5`、`.157=obss_sta8`——注意 IP 与 section 编号错位），其余禁用；
+  并修掉 `obss_sta` 自动 MAC 与 `obss_sta2` 固定 MAC（52）的冲突。
+- **OW4 5G AP 并发容量约 4 STA**：8 个 STA 时关联轮换，3 个稳定。
+- **策略路由脚本必须动态解析设备名**：2.4G→5G 后 vif 名从 `phy0.0-sta*` 变
+  `phy0.1-sta*`，`ow1_obss_policy.sh` 已改为按源地址查接口。
+
 ## 27. OW2 重启后 5G STA 回桥：环路风暴复发与持久化修复（2026-12-08）
 
 **现象**：2026-12-08 为部署新 mac80211 重启 OW2 后，配置中

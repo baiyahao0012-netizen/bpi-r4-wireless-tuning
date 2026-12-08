@@ -48,6 +48,9 @@
   [experiments/EXP-2026-12-08-MSDU-AUDIT-QUEUE.md](experiments/EXP-2026-12-08-MSDU-AUDIT-QUEUE.md)。
 - 待做：真实笔记本客户端 E2E（含 FEC 10+0 与 FEC 开启对照、盲区统计观察、视频 A-MSDU 复核、
   NTP 亚毫秒时钟）。
+- **2026-12-08/09 5G 迁移已完成**（主链路+OBSS 均 5G ch36 EHT20；四台 fq_codel 持久化；
+  文本机制 5G 回归通过）。**待做：0.03× 在 5G ch36 EHT20 上重新标定**（历史 2.4G 数据
+  不可混表）；如需 4 STA 同频 OBSS，把笔记本 USB 也连 `OBSS-LOAD5`。
 - 待做：真实笔记本客户端 30–60 s 正常/强制丢首图测试；文本「丢弃反馈前不重发」半边
   也需真实客户端 + 应用 ACK 的 E2E；再评估 100→150 ms 敏感性（仅研究，不混主结果）。
 

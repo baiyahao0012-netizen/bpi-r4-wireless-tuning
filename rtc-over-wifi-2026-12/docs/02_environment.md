@@ -15,6 +15,21 @@
 | 抓包 | Npcap + Scapy |
 | 依赖 | `scapy`, `paramiko`, `av`, `opencv-python`, `numpy`, `requests` |
 
+## 1.5 2026-12-08 5G 迁移后的最新现场（以本节为准）
+
+- **主链路**：OW3 `phy0.1-sta0`（5G **ch36 / EHT20**，SSID `RTC-LINK-5G24`）
+  → OW2 `phy0.1-ap0`（同参）；OW2 旧 5G STA、OW1 旧 5G AP、OW3 旧 2.4G STA 均已禁用
+  （配置保留可回滚，备份 `wireless.bak5g_20261208`）。
+- **OBSS**：OW4 `OBSS-LOAD5`（radio1，ch36 EHT20，psk2/obss12345678）；
+  OW1 启用 3 个 5G OBSS STA（`.150/.154/.157` → `phy0.1-sta0/1/2`），
+  源地址策略路由由动态版 `ow1_obss_policy.sh` 恢复（table 200/204/207）。
+  OW4 的 2.4G `OBSS-LOAD` 保留（笔记本 USB OBSS STA 仍在其上，跨频）。
+- **tc**：OW1/OW2/OW3/OW4 的 `br-lan + lan1/2/3` 均为 root `fq_codel`
+  （脚本 `/root/set_fq_codel.sh`，已写入 `/etc/rc.local`）。
+- **口径**：与仿真一致（802.11be / 5 GHz / 20 MHz / ch36——交付材料未记录信道号，
+  按 ns-3 默认）；**0.03× 需在 5G 重新标定，历史 2.4G 数据不可混表**。
+- 详细迁移记录与事故处理见 [experiments/EXP-2026-12-08-5G-MIGRATION.md](experiments/EXP-2026-12-08-5G-MIGRATION.md)。
+
 ## 2. BPI-R4 节点
 
 | 节点 | 系统/内核 | 关键模块 | 地址 |

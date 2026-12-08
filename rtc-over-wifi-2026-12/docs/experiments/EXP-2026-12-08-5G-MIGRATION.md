@@ -1,0 +1,68 @@
+# EXP-2026-12-08 无线迁移到 5G ch36 / 20 MHz（与仿真对齐，进行中）
+
+**目标**：主链路与 OBSS 全部迁到 5 GHz、20 MHz、ch36（仿真：802.11be /
+5 GHz / 20 MHz / 单信道；交付材料未记录信道号，ns-3 默认 ChannelSettings 为
+`{36, 20, BAND_5GHZ}`，故取 ch36）。
+
+## 1. 已完成（2026-12-08 深夜）
+
+| 项 | 状态 |
+|---|---|
+| OW2 新 5G AP `RTC-LINK-5G24`（radio1，ch36 EHT20，psk2，wds=1，network=lan） | ✅ 运行（5180 MHz） |
+| OW2 旧 5G STA（rtc_sta5 → OW1） | ✅ 已禁用 |
+| OW3 新 5G STA（radio1，wds=1，network=lan，powersave=0） | ✅ 关联（-33 dBm，ping OW2 0.8–2.2 ms） |
+| OW3 旧 2.4G STA（rtc_sta24） | ✅ 已禁用（回滚保留配置） |
+| OW1 旧 5G AP（rtc_ap5） | ✅ 已禁用（释放 ch36） |
+| OW1/OW2/OW3 的 `tc` 组件 | ✅ 已补齐（同固件二进制 + libbpf/libelf/libxtables/libz） |
+| fq_codel（OW1/OW2/OW3，br-lan+lan1/2/3，root qdisc） | ✅ 已生效并写入 `/etc/rc.local`（脚本 `/root/set_fq_codel.sh`） |
+
+验证：OW3↔OW2 5G 20MHz ch36，ping 0.8–2.2 ms；OW2 2.4G AP 与 AP/VLAN 保留
+（不承载 RTC）；`brctl show br-lan` 无 2.4G STA。
+
+## 2. 未完成 / 事故
+
+- **OW4 事故（进行中）**：在 OW4（官方固件）启用 5G radio1 并新增 `OBSS-LOAD5` AP 时，
+  OW4 的 2.4G AP 仍在发 beacon（OW1 的 OBSS STA 仍 "Connected"），但 `192.168.2.1`
+  的 IP 消失（ping/ssh 均不可达）——疑似 `wifi up radio1` 触发 netifd 无线重配失败，
+  obss 网络接口未恢复。已请用户现场处理（首选：OW4 lan3 ↔ OW1 lan1 接线，
+  从 `192.168.1.1` 进入修复；备选：OW4 断电重启）。
+- OW1 的 7 个 OBSS STA（obss_sta/2–8，radio0 2.4G，SSID OBSS-LOAD）**尚未迁移**
+  （等 OW4 5G AP 就绪）：计划改为 `device=radio1`、`ssid=OBSS-LOAD5`。
+- OW4 的 tc/fq_codel 待恢复后补装。
+- 0.03× OBSS 标定需按 5G ch36 EHT20 重新标定；2.4G 时代数据不可与新 5G 数据混表。
+- 主链路速率控制：OW3 5G STA 当前 6 Mbps 起步（rate control 爬升中，如需固定速率
+  需把 `ow3_main_rate.sh` 改成 5G 版本再评估）。
+
+## 3. 备份
+
+- OW1/OW2/OW3：`/etc/config/wireless.bak5g_20261208` + sandbox
+  `/tmp/wireless_bak5g/ow{1,2,3}_wireless.txt`。
+- 回滚主链路：OW3 启用 `rtc_sta24`、禁用 `rtc_sta5`、`wifi up radio0`；
+  OW2 禁用 `rtc_ap5g`、恢复 `rtc_sta5`（如需）。
+
+## 3. 完成（2026-12-09 凌晨补记，本文件转为已完成状态）
+
+- **OW4 恢复与配置**：用户断电重启 OW4 后系统自愈（之前 `wifi up radio1` 的失败只是运行时
+  netifd 重载问题，重启即恢复；期间 192.168.1.1 有线管理与 LuCI 一直可用，SSH 曾短暂异常）。
+  修正 OW4：禁用意外的开放 AP `default_radio1`（曾以 SSID `OpenWrt` 无密码桥进管理网）；
+  新建 `OBSS-LOAD5`（radio1，**ch36 EHT20**，psk2/obss12345678，network=obss）。
+  `192.168.2.1` 正常，2.4G AP `OBSS-LOAD` 保留（不承载主链路，兼容笔记本 USB OBSS STA）。
+- **OW1 OBSS STA 迁移**：8 个 STA section 全部改到 radio1/`OBSS-LOAD5`；实验只启用 3 个
+  （`.150=obss_sta`、`.154=obss_sta5`、`.157=obss_sta8`），其余 5 个禁用——OW4 官方固件的
+  5G AP 实测最多稳定接纳 4 个 STA（8 个时出现关联轮换）。
+  发现并修复 `obss_sta` 自动 MAC 与 `obss_sta2` 固定 MAC 冲突（统一为 42）。
+  vif 名变为 `phy0.1-sta0/1/2`，**`ow1_obss_policy.sh` 已改为按源地址动态解析设备名**。
+- **fq_codel 全覆盖**：OW1/OW2/OW3/OW4 四台的 `br-lan + lan1/2/3` 全部 root `fq_codel`
+  （OW4 经 HTTP 从 OW1 分发 tc+依赖库安装），均写入 `/etc/rc.local` 持久化。
+- **主链路回归（5G ch36 EHT20）**：文本机制快测 10 问 = 10 次发送、`ap_mac_acked=10`、
+  无 dropped/retx（agent v1、watchdog=0）；OW1/OW2/OW3/Orin 全网 ping 0% 丢包；
+  OBSS 三源地址（.150/.154/.157）ping OW4 192.168.2.1 全部 0% 丢包。
+- **清理**：OW1 的临时 192.168.1.2 别名与 `/www` 安装文件、Orin 上的临时私钥已删除。
+
+## 4. 遗留与口径
+
+- **0.03× OBSS 标定需在 5G ch36 EHT20 上重新标定**（2.4G 时代参数与历史数据不可混表）。
+- OW4 5G AP 并发容量约 4 STA；实验固定 3 个 OBSS STA。
+- 笔记本 USB OBSS STA 仍在 OW4 的 2.4G `OBSS-LOAD`（跨频，不构成 5G 同频干扰），
+  如需完整 4 STA 同频，需要把笔记本 USB 也切到 `OBSS-LOAD5`。
+- 仿真信道号在交付材料中未记录，按 ns-3 默认取 ch36/20MHz；报告口径如此注明。
