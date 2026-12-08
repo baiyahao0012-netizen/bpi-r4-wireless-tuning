@@ -1,0 +1,123 @@
+# EXP-2026-12-08 OBSS 背景流量与仿真对齐（生成器 / AC / 收端 / TC）
+
+**日期**：2026-12-08
+**目标**：把 OBSS 背景负载的四层口径与 ns-3 仿真一致：生成器模型、AC/EDCA 映射、
+收端（PacketSink 口径）、TC（flow-quota 语义）。对齐后冒烟验证全部 9 类业务。
+
+## 0. 依据（均按源码核实）
+
+- 生成器：`ns3-agent/contrib/genai/helper/service-defined-wifi-traffic-helper.cc`
+  - 视频类 = `TgaxVideoTraffic` CUSTOM：帧长 **Weibull(scale, shape=0.8099)**，
+    `scale = 6950 B × rate/2Mbps`，帧间隔 = `mean(帧长)×8/rate`（helper InstallTgaxVideo）。
+    注意：旧文档 SIM_DEV_L2_ALIGNMENT 写的 "Gamma" 是过时描述，现源码为 Weibull。
+  - 游戏 = `RtaTigMobileGaming` CUSTOM：到达间隔与包长均为 **LEV** 分布
+    （location = mean − γ·scale，scale = max(1, mean×2%)），均值间隔 15 ms、
+    均值包长 = rate×15ms/8（1× 时 240 B）。
+  - web = 3GPP HTTP：主页对象 10710 B + 均值 3.95 个 7758 B 内嵌对象，
+    `web-rate` 按页字节折算阅读间隔（1 Mbps → 0.331 s）。
+  - 其余 = OnOff：bulk UDP 1448 B；file-upload/email 为 TCP OnOff。
+- AC 映射：`AccessCategoryForTos`（wifi-background-traffic-helper.cc）= `tos>>5`：
+  gaming `0xc0`→UP6→**VO**；dl/ul-video `0xb8`→UP5→**VI**；video-call/bulk `0x70`→UP3→**BE**。
+- 收端：仿真每条流都有真 `PacketSink`（收端计数即吞吐）。
+- TC：**交付数据的 20 样本对比实验用 `tc-mode="flow-quota"`（不是 fq-codel）**，
+  见 `sim_feedback_final_20251204/02_configs/CONFIGS.md` 与 `plan-l2.json`：
+  - `FlowQuotaQueueDisc` 只装在 **AC_BE** 子 qdisc（Mq 根，VO/VI/BK 为 FIFO 500p）；
+  - AI 类豁免（EtherType 0x88B6 / TCP 9000，AiRate 0，队列上限 5000p）；
+  - bulk 类：**每流** 12 Mbps 令牌桶（burst=50 ms）、类聚合 60 Mbps、每流队列上限 500p、
+    类上限 4000p、总上限 5000p；出队 AI 优先。
+  - 注意：`wifi-mac-scheduler="ai-first"` 是仿真侧调度器，**按既定硬件口径不实现**
+    （硬件"不调度只反馈"），本对齐不含调度器。
+
+## 1. 实物实现
+
+### 1.1 生成器（fleet/obss_tools.c 扩展）
+
+`udp_rate` 新增：
+- `-M cbr`（默认）：定速 UDP，`-P` 负载默认 1448 B（= 仿真 `bulk-send-size`）；
+- `-M weibull`：视频类。`scale=6950×rate/2M`、shape 0.8099，帧间隔=均值×8/rate，
+  帧按 ≤1472 B 分片连续发出（等效仿真 IP MTU 1500 分片）；
+- `-M lev`：游戏类。`-I` 均值间隔 ms、`-Z` 均值包长（由速率与 15 ms 折算）；
+  两者均为 LEV(mean, max(1,2%)) 采样；
+- `-T tos`：设置 `IP_TOS=tos` 且 `SO_PRIORITY=tos>>5`——与仿真 TOS→TID 映射一致；
+- 退出打印 `frames/pkts/bytes/elapsed/mbps` 统计。
+
+`tcp_rate` 增加 `-T` 与连接重试（两阶段启动兜底）。
+新增 `udp_sink -l PORT`：绑定收包计数，周期打印，**IP_RECVTOS 逐包 TOS 直方图**
+（验证 AC 标记端到端）。
+
+### 1.2 编排（fleet/obss_flows.py 重写）
+
+- 9 类/12 条方向流全部带 TOS（0x70/0xb8/0xc0）与模型参数；UL 终点 = `192.168.2.1`（OW4）。
+  **修正**：首版重写时 UL 曾把 `-c` 误设为 STA 自身 IP（走本机回环、不上空口），已修复。
+- **两阶段启动**：先起两端全部收端（udp_sink/tcp_sink），再起全部发端
+  （等效仿真先装 PacketSink）——修复 email_dl TCP 6203 在 OW1 收端就绪前 connect 被拒。
+- ARP 预热（逐源地址 ping 192.168.2.1，等效仿真 `arpWarmup`）。
+- web 循环改为 3GPP 页面：1×10710 B 主对象 + 4×7758 B 内嵌对象，
+  阅读间隔 `41354×8/(1 Mbps×scale)`（0.03× 时 11.03 s）。
+- `stop()` 先 SIGTERM 再 SIGKILL，收端可打印含 TOS 直方图的 final 行。
+- `obss_cca_ab.py` 的 `start_obss/stop_obss` 同步改为两阶段。
+
+### 1.3 AC/EDCA
+
+已用 `SO_PRIORITY = tos>>5` 打标。Linux 侧 `ieee80211_select_queue` 取
+`skb->priority & 0xf` 作 TID，`1d_to_ac` 映射 6→VO、5/4→VI、0/3→BE，
+与仿真 `AccessCategoryForTos` 完全一致。冒烟以收端 IP_RECVTOS 直方图验证。
+
+### 1.4 TC
+
+- 实测（`tc qdisc show dev phy0.1-sta*/phy0.1-ap0`）：wifi netdev 全部为 `noqueue`
+  （IFF_NO_QUEUE，包不经过 qdisc 层）——因此 FlowQuotaQueueDisc **无法**以 tc qdisc
+  形式挂在 wifi 口上；等效队列即 mac80211 per-TID fq（TIN，packet cap 由
+  `rtc_txq_max_pkts` 控制）。
+- 对齐结论：交付数据的 flow-quota 参数在现有负载范围**从不发生约束**——
+  每流上限 12 Mbps ≥ 单流最大 10 Mbps×scale（scale≤1）；类聚合 60 Mbps ≥
+  背景 bulk 合计 ~15 Mbps；类/总队列上限 4000/5000p 只有在持续过载时才可能排队，
+  而仿真内其下方的 WifiMacQueue 也是 500p/上限 500 ms。
+- 因此硬件的等价映射 = **每 TID 500p + 500 ms（与仿真 MAC 队列一致）**，
+  已在 OW2 上由自制 mac80211 实现；OW1/OW4 仍为 stock 队列上限（大，约 10240p）。
+  BE/VO/VI 天然按 TID 分离，与仿真"仅 BE 走 quota qdisc、VO/VI 独立 FIFO"对齐。
+- `fq_codel`（四台 br-lan/lanX root）保留（有线路径用，仿真无对应物，维持现状）。
+
+## 2. 冒烟验证（0.03×，60 s，12 条流）
+
+`obss_flows.start(0.03, 60)`，两端收端 final 行（字节 BC = 收发一致）：
+
+| 流 | 方向/模型 | 发送 B | 接收 B | 收端 TOS |
+|---|---|---:|---:|---|
+| video_call 6001 | DL weibull | 460,234 | 460,234 | 0x70 |
+| gaming 6002 | DL lev | 28,859 | 28,961 | 0xc0 |
+| video 6005 | DL weibull | 2,282,047 | 2,294,237 | 0xb8 |
+| bg_download 6004 | DL cbr | 2,250,192 | 2,250,192 | 0x70 |
+| email_dl 6203 | DL TCP | 28,960 | 28,960 | （TCP） |
+| video_call 6101 | UL weibull | 461,678 | 461,678 | 0x70 |
+| gaming 6102 | UL lev | 28,890 | 28,890 | 0xc0 |
+| video 6105 | UL weibull | 2,245,161 | 2,245,161 | 0xb8 |
+| bg_upload 6104 | UL cbr | 2,250,192 | 2,250,192 | 0x70 |
+| file_upload 6201 | UL TCP | 900,656 | 900,656 | （TCP） |
+| email_ul 6202 | UL TCP | 28,960 | 28,960 | （TCP） |
+| web | DL HTTP | 页面循环 11.03 s 间隔 | — | — |
+
+- UDP 计数差 ≤0.5%（6002/6005 收略多于发为 4addr 回声空口现象），TCP 双向完全一致、
+  `conns=1` 不再被拒。
+- 全部收端 TOS 直方图**单一值 100% 命中**设计 DSCP。
+- 实测聚合 ≈0.06+0.004+0.30+0.30（DL）+0.062+0.004+0.299+0.30+0.12+0.004（UL）
+  ≈1.49 Mbps，与 0.03×49.512 标称一致。
+
+## 3. 与仿真仍存的差异（口径注明）
+
+1. `ai-first` mac 调度器：硬件按既定口径"不调度只反馈"，不实现。
+2. 每类专属 STA（仿真 9 台）vs 3 个 STA vif 复合（mt7996 数据面并发=3 的硬件上限）。
+3. MAC 队列寿命 500 ms 补丁仅在 OW2 部署；OW1/OW4 为 stock mac80211 队列
+   （0.03× 下队列近空，寿命不触发；过载档实验前再评估是否铺开）。
+4. 外层 flow-quota 缓冲（bulk 类 4000p）无法在 noqueue wifi 接口上分层实现，
+   见 §1.4 的"非约束"论证。
+5. web 内嵌对象数以 4 个固定近似 3.95 均值；阅读时间固定间隔近似指数分布。
+6. RtaTig 的 INITIAL/ENDING 阶段（几包小包）未实现，只保留 GAMING 稳态。
+
+## 4. 部署与回滚
+
+- 二进制：`D:\Download\obss_tools_20261208\`（udp_rate/tcp_rate/tcp_sink/udp_sink，
+  static aarch64 musl）；板上 `/tmp/`。
+- md5：udp_rate `c4f8e407…`、tcp_rate `b6d6c804…`、tcp_sink `cdc4ae7b…`、udp_sink `7e618497…`。
+- 构建：`fleet/build_obss_tools.sh`（GCC 默认指向 SDK toolchain，可 env 覆盖）。
+- 回滚：板上工具无持久化（/tmp），重启即回旧状；旧二进制无备份需求（源码可重建）。

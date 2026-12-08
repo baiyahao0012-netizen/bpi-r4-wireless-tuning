@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Start/stop the 9-class scaled OBSS background on OW4 (AP) + OW1 (STA).
+"""Start/stop the 9-class simulation-aligned OBSS background on OW4 (AP) + OW1 (STA).
 
-Classes follow docs/SIM_DEV_L2_ALIGNMENT.md section 1.3.  The base (1x) offered
-load is 49.512 Mbps; the default 0.03x scale gives 1.48536 Mbps, which was
-calibrated to a 3-5 fps drop of the L2 client ACK rate.
+Classes follow the ns-3 sim (helper/service-defined-wifi-traffic-helper.cc):
+  - video-call : TgaxVideoTraffic CUSTOM (Weibull frame sizes, shape 0.8099,
+                 scale = 6950*rate/2Mbps, cadence = mean*8/rate), UDP, 2 Mbps,
+                 TOS 0x70 -> AC_BE, bidirectional.
+  - gaming     : RtaTigMobileGaming CUSTOM (LEV interarrival ~15 ms,
+                 LEV packet sizes ~rate*15ms/8), UDP, 128 Kbps,
+                 TOS 0xc0 -> AC_VO, bidirectional.
+  - dl/ul-video: TgaxVideoTraffic 10 Mbps one direction, TOS 0xb8 -> AC_VI.
+  - file-upload: TCP OnOff 4 Mbps UL.
+  - email      : TCP OnOff 128 Kbps each way.
+  - web        : 3GPP page (10710 B main + 4x7758 B embedded) fetched from
+                 OW4's uhttpd; reading gap = 41354 B*8/(1 Mbps*scale).
+  - bg-upload/download: UDP OnOff 10 Mbps, 1448 B payload, TOS 0x70.
+UDP "收端" is a real udp_sink at the destination (sim PacketSink).
+
+Base (1x) offered load is 49.512 Mbps; the default 0.03x scale gives 1.48536.
 
 Flows are split over the three OW1 STA vifs that actually pass unicast:
-  .150: class1 DL/UL, class6 DL/UL (TCP), class8 UL, web
-  .154: class2 DL/UL, class5 UL (TCP), class9 DL
-  .157: class3 DL, class4 UL
+  .150: video-call DL/UL, email DL/UL (TCP), web DL, bg-upload UL
+  .154: gaming DL/UL, file-upload UL (TCP), bg-download DL
+  .157: video DL/UL
 
 This script only orchestrates; it does not touch rtc_guard.  Use
 ``guard-off`` before TCP/WebSocket runs and ``guard-on`` before L2 runs.
@@ -32,29 +45,48 @@ KEY = os.path.expanduser("~/.ssh/id_ed25519_rtc_fleet")
 OW1 = "192.168.240.11"
 BASE_MBPS = 49.512
 
-# name, direction, transport, ow1_ip, port, base Mbps
-# 3-STA OBSS layout (measured data-plane concurrency on this hardware is 3;
-# a 4th concurrent STA intermittently goes half-dead).  Historical IPs:
-#   .150 video-call + email + web + bg-upload, .154 gaming + file + bg-dl,
-#   .157 video dl/ul.  laptop USB (6003/6103) is an optional extra STA and is
-#   intentionally not assigned here.
+# Simulation TOS -> AC mapping: tos>>5; 0x70->BE(3), 0xb8->VI(5), 0xc0->VO(6).
+TOS_BE = 0x70
+TOS_VI = 0xB8
+TOS_VO = 0xC0
+
+# name, direction, transport, model, ow1_ip, port, base Mbps, tos
 CLASSES = [
-    ("video_call_dl", "dl", "udp", "192.168.2.150", 6001, 2.0),
-    ("video_call_ul", "ul", "udp", "192.168.2.150", 6101, 2.0),
-    ("gaming_dl", "dl", "udp", "192.168.2.154", 6002, 0.128),
-    ("gaming_ul", "ul", "udp", "192.168.2.154", 6102, 0.128),
-    ("video_dl", "dl", "udp", "192.168.2.157", 6005, 10.0),
-    ("video_ul", "ul", "udp", "192.168.2.157", 6105, 10.0),
-    ("file_upload_ul", "ul", "tcp", "192.168.2.154", 6201, 4.0),
-    ("email_dl", "dl", "tcp", "192.168.2.150", 6203, 0.128),
-    ("email_ul", "ul", "tcp", "192.168.2.150", 6202, 0.128),
-    ("web_dl", "dl", "http", "192.168.2.150", 80, 1.0),
-    ("bg_upload_ul", "ul", "udp", "192.168.2.150", 6104, 10.0),
-    ("bg_download_dl", "dl", "udp", "192.168.2.154", 6004, 10.0),
+    dict(name="video_call_dl", direction="dl", proto="udp", model="weibull",
+         ip="192.168.2.150", port=6001, mbps=2.0, tos=TOS_BE),
+    dict(name="video_call_ul", direction="ul", proto="udp", model="weibull",
+         ip="192.168.2.150", port=6101, mbps=2.0, tos=TOS_BE),
+    dict(name="gaming_dl", direction="dl", proto="udp", model="lev",
+         ip="192.168.2.154", port=6002, mbps=0.128, tos=TOS_VO),
+    dict(name="gaming_ul", direction="ul", proto="udp", model="lev",
+         ip="192.168.2.154", port=6102, mbps=0.128, tos=TOS_VO),
+    dict(name="video_dl", direction="dl", proto="udp", model="weibull",
+         ip="192.168.2.157", port=6005, mbps=10.0, tos=TOS_VI),
+    dict(name="video_ul", direction="ul", proto="udp", model="weibull",
+         ip="192.168.2.157", port=6105, mbps=10.0, tos=TOS_VI),
+    dict(name="file_upload_ul", direction="ul", proto="tcp", model="cbr",
+         ip="192.168.2.154", port=6201, mbps=4.0, tos=TOS_BE),
+    dict(name="email_dl", direction="dl", proto="tcp", model="cbr",
+         ip="192.168.2.150", port=6203, mbps=0.128, tos=TOS_BE),
+    dict(name="email_ul", direction="ul", proto="tcp", model="cbr",
+         ip="192.168.2.150", port=6202, mbps=0.128, tos=TOS_BE),
+    dict(name="web_dl", direction="dl", proto="http", model="page",
+         ip="192.168.2.150", port=80, mbps=1.0, tos=TOS_BE),
+    dict(name="bg_upload_ul", direction="ul", proto="udp", model="cbr",
+         ip="192.168.2.150", port=6104, mbps=10.0, tos=TOS_BE),
+    dict(name="bg_download_dl", direction="dl", proto="udp", model="cbr",
+         ip="192.168.2.154", port=6004, mbps=10.0, tos=TOS_BE),
 ]
 
 N_PKTS = {6001: 1, 6101: 1, 6002: 1, 6102: 1, 6005: 2, 6105: 2,
           6104: 2, 6004: 2}
+
+GAMING_INTERVAL_MS = 15.0
+# 3GPP HTTP default page: 1 x 10710 B main + ~3.95 x 7758 B embedded.
+WEB_PAGE_BYTES = 10710 + 3.95 * 7758
+WEB_MAIN_BYTES = 10710
+WEB_EMB_BYTES = 7758
+WEB_EMB_COUNT = 4
 
 
 def ow1_client():
@@ -81,145 +113,142 @@ def rate(mbps):
     return f"{mbps:.5f}"
 
 
-LAPTOP_IFACE = "WLAN 3"
-LAPTOP_DL_PORT = 6003
-LAPTOP_UL_PORT = 6103
-LAPTOP_PID = os.path.join(tempfile.gettempdir(), "opencode",
-                          "laptop_obss.pid")
-LAPTOP_LOG = os.path.join(tempfile.gettempdir(), "opencode",
-                          "laptop_obss.log")
+OW4_AP = "192.168.2.1"
 
 
-def get_laptop_ip():
-    try:
-        out = subprocess.check_output(
-            ["netsh", "interface", "ip", "show", "config",
-             f"name={LAPTOP_IFACE}"],
-            stderr=subprocess.STDOUT, timeout=10)
-        text = out.decode("gbk", "replace")
-        ips = re.findall(r"192\.168\.2\.\d+", text)
-        if ips:
-            return ips[0]
-    except Exception as exc:
-        print("laptop ip detect failed:", exc, flush=True)
-    return "192.168.2.126"
+def udp_cmd(c, r_mbps, flow_seconds, src=None, dst=None):
+    """Build one simulation-aligned udp_rate command for class c.
+
+    ``dst`` overrides the destination: DL classes send TO the STA ip
+    (c["ip"]), UL classes send FROM the STA ip toward the OW4 AP.
+    """
+    parts = ["setsid", "/tmp/udp_rate", "-c", dst or c["ip"],
+             "-p", str(c["port"]),
+             "-b", rate(r_mbps), "-t", str(flow_seconds),
+             "-T", hex(c["tos"])]
+    if src:
+        parts += ["-s", src]
+    if c["model"] == "weibull":
+        parts += ["-M", "weibull"]
+    elif c["model"] == "lev":
+        mean_bytes = r_mbps * 1e6 * (GAMING_INTERVAL_MS / 1000.0) / 8.0
+        parts += ["-M", "lev", "-I", str(GAMING_INTERVAL_MS),
+                  "-Z", f"{mean_bytes:.2f}"]
+    else:
+        parts += ["-M", "cbr", "-n", str(N_PKTS.get(c["port"], 1))]
+    return " ".join(parts) + f" >/tmp/{_dir_tag(c)}.log 2>&1 &"
 
 
-def ensure_laptop_sta():
-    try:
-        out = subprocess.check_output(
-            ["netsh", "wlan", "show", "interfaces"],
-            stderr=subprocess.STDOUT, timeout=10).decode("gbk", "replace")
-        if "OBSS-LOAD5" in out:
-            return
-        print("connecting WLAN 3 to OBSS-LOAD5 ...", flush=True)
-        subprocess.run(["netsh", "wlan", "connect", "name=OBSS-LOAD5",
-                        "ssid=OBSS-LOAD5", f"interface={LAPTOP_IFACE}"],
-                       timeout=20)
-        time.sleep(6)
-    except Exception as exc:
-        print("laptop sta check failed:", exc, flush=True)
+def tcp_cmd(c, r_mbps, flow_seconds, src=None, dst=None):
+    parts = ["setsid", "/tmp/tcp_rate", "-c", dst or c["ip"],
+             "-p", str(c["port"]),
+             "-b", rate(r_mbps), "-t", str(flow_seconds),
+             "-T", hex(c["tos"])]
+    if src:
+        parts += ["-s", src]
+    return " ".join(parts) + f" >/tmp/{_dir_tag(c)}.log 2>&1 &"
 
 
-def start_laptop_sta(ip, flow_seconds):
-    os.makedirs(os.path.dirname(LAPTOP_PID), exist_ok=True)
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          "laptop_obss_sta.py")
-    log = open(LAPTOP_LOG, "a", encoding="utf-8")
-    proc = subprocess.Popen(
-        [sys.executable, script, "--local-ip", ip,
-         "--peer", "192.168.2.1",
-         "--dl-port", str(LAPTOP_DL_PORT),
-         "--ul-port", str(LAPTOP_UL_PORT),
-         "--rate-mbps", "0.3", "--seconds", str(flow_seconds + 60)],
-        stdout=log, stderr=subprocess.STDOUT, creationflags=0)
-    with open(LAPTOP_PID, "w", encoding="ascii") as fh:
-        fh.write(str(proc.pid))
-    print(f"laptop OBSS STA {ip} started pid={proc.pid}", flush=True)
+def _dir_tag(c):
+    return ("dl" if c["direction"] == "dl" else "ul") + str(c["port"])
 
 
-def stop_laptop_sta():
-    try:
-        pid = int(open(LAPTOP_PID, encoding="ascii").read().strip())
-        subprocess.run(["taskkill", "/F", "/PID", str(pid)],
-                       stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=10)
-    except Exception:
-        pass
-    try:
-        os.unlink(LAPTOP_PID)
-    except Exception:
-        pass
+def sink_lines(ports, kind="udp"):
+    exe = "/tmp/udp_sink" if kind == "udp" else "/tmp/tcp_sink"
+    lines = []
+    for p in ports:
+        lines.append(
+            f"pgrep -f '{exe[5:]} -l {p}' >/dev/null || "
+            f"({exe} -l {p} >/tmp/sink{p}.log 2>&1 &)")
+    return lines
 
 
-def build_dl(scale, flow_seconds=1800, laptop_ip="192.168.2.126"):
-    lines = [
-        "#!/bin/sh",
-        "killall -9 udp_rate tcp_rate 2>/dev/null",
-        "dd if=/dev/zero of=/www/web3750.bin bs=3750 count=1 2>/dev/null",
-        "pgrep -f 'tcp_sink -l 6201' >/dev/null || "
-        "(/tmp/tcp_sink -l 6201 >/tmp/sink6201.log 2>&1 &)",
-        "pgrep -f 'tcp_sink -l 6202' >/dev/null || "
-        "(/tmp/tcp_sink -l 6202 >/tmp/sink6202.log 2>&1 &)",
-    ]
-    for name, direction, proto, ip, port, base in CLASSES:
-        if direction != "dl" or proto == "http":
-            continue
-        if port == LAPTOP_DL_PORT:
-            ip = laptop_ip
-        r = base * scale
-        if proto == "udp":
-            n = N_PKTS.get(port, 1)
-            lines.append(
-                f"setsid /tmp/udp_rate -c {ip} -p {port} -b {rate(r)} "
-                f"-t {flow_seconds} -n {n} >/tmp/dl{port}.log 2>&1 &")
-        else:
-            lines.append(
-                f"setsid /tmp/tcp_rate -c {ip} -p {port} -b {rate(r)} "
-                f"-t {flow_seconds} >/tmp/dl{port}.log 2>&1 &")
+def build_dl(scale, flow_seconds=1800, phase="both"):
+    """Runs on OW4 (AP): phase=sinks -> UL-side sinks + web objects;
+    phase=flows -> DL sources.  Two-phase start keeps every TCP/UDP
+    receiver up before its sender (sim installs all PacketSinks first)."""
+    lines = ["#!/bin/sh"]
+    if phase in ("sinks", "both"):
+        lines += [
+            "killall udp_rate tcp_rate 2>/dev/null",
+            "killall udp_sink tcp_sink 2>/dev/null",
+            # 3GPP page objects served by uhttpd
+            f"dd if=/dev/zero of=/www/web_main.bin bs={WEB_MAIN_BYTES} count=1 2>/dev/null",
+            f"dd if=/dev/zero of=/www/web_emb.bin bs={WEB_EMB_BYTES} count=1 2>/dev/null",
+            "dd if=/dev/zero of=/www/web3750.bin bs=3750 count=1 2>/dev/null",
+            # ARP warm-up (sim: arpWarmup) so the first flows don't stall in
+            # neighbour resolution.
+            "for ip in 150 154 157; do ping -c1 -W1 192.168.2.$ip "
+            ">/dev/null 2>&1; done",
+        ]
+        lines += sink_lines([6201, 6202], kind="tcp")
+        lines += sink_lines([c["port"] for c in CLASSES
+                             if c["direction"] == "ul" and c["proto"] == "udp"],
+                            kind="udp")
+    if phase in ("flows", "both"):
+        lines.append("killall udp_rate tcp_rate 2>/dev/null")
+        for c in CLASSES:
+            if c["direction"] != "dl" or c["proto"] == "http":
+                continue
+            r = c["mbps"] * scale
+            if c["proto"] == "udp":
+                lines.append(udp_cmd(c, r, flow_seconds))
+            else:
+                lines.append(tcp_cmd(c, r, flow_seconds))
     lines.append("sleep 1")
     return "\n".join(lines) + "\n"
 
 
-def build_ul(scale, flow_seconds=1800):
-    lines = [
-        "#!/bin/sh",
-        "killall -9 udp_rate tcp_rate 2>/dev/null",
-        "[ -f /tmp/web_loop.pid ] && kill $(cat /tmp/web_loop.pid) "
-        "2>/dev/null",
-        "killall wget 2>/dev/null",
-        "pgrep -f 'tcp_sink -l 6203' >/dev/null || "
-        "(/tmp/tcp_sink -l 6203 >/tmp/sink6203.log 2>&1 &)",
-    ]
-    for name, direction, proto, ip, port, base in CLASSES:
-        if direction != "ul":
-            continue
-        if port == LAPTOP_UL_PORT:
-            continue
-        r = base * scale
-        if proto == "udp":
-            n = N_PKTS.get(port, 1)
-            lines.append(
-                f"setsid /tmp/udp_rate -c 192.168.2.1 -p {port} "
-                f"-b {rate(r)} -t {flow_seconds} -s {ip} -n {n} "
-                f">/tmp/ul{port}.log 2>&1 &")
-        else:
-            lines.append(
-                f"setsid /tmp/tcp_rate -c 192.168.2.1 -p {port} "
-                f"-b {rate(r)} -t {flow_seconds} -s {ip} "
-                f">/tmp/ul{port}.log 2>&1 &")
-    lines.append("setsid /tmp/web_loop.sh >/tmp/web.log 2>&1 &")
-    lines.append("echo $! > /tmp/web_loop.pid")
+def build_ul(scale, flow_seconds=1800, phase="both"):
+    """Runs on OW1 (STA): phase=sinks -> DL-side sinks; phase=flows ->
+    UL sources + web client loop."""
+    lines = ["#!/bin/sh"]
+    if phase in ("sinks", "both"):
+        lines += [
+            "killall udp_rate tcp_rate 2>/dev/null",
+            "killall udp_sink tcp_sink 2>/dev/null",
+        ]
+        lines += sink_lines([6203], kind="tcp")
+        lines += sink_lines([c["port"] for c in CLASSES
+                             if c["direction"] == "dl" and c["proto"] == "udp"],
+                            kind="udp")
+    if phase in ("flows", "both"):
+        lines += [
+            "killall udp_rate tcp_rate 2>/dev/null",
+            "[ -f /tmp/web_loop.pid ] && kill $(cat /tmp/web_loop.pid) 2>/dev/null",
+            "killall wget 2>/dev/null",
+            # ARP warm-up per source address (sim: arpWarmup).
+            "for ip in 150 154 157; do ping -c1 -W1 -I 192.168.2.$ip "
+            "192.168.2.1 >/dev/null 2>&1; done",
+        ]
+        for c in CLASSES:
+            if c["direction"] != "ul":
+                continue
+            r = c["mbps"] * scale
+            if c["proto"] == "udp":
+                lines.append(udp_cmd(c, r, flow_seconds, src=c["ip"], dst=OW4_AP))
+            elif c["proto"] == "tcp":
+                lines.append(tcp_cmd(c, r, flow_seconds, src=c["ip"], dst=OW4_AP))
+        lines.append("setsid /tmp/web_loop.sh >/tmp/web.log 2>&1 &")
+        lines.append("echo $! > /tmp/web_loop.pid")
     lines.append("sleep 1")
     return "\n".join(lines) + "\n"
 
 
-WEB_LOOP = """#!/bin/sh
-while true; do
-  wget -q -O /dev/null http://192.168.2.1/web3750.bin
-  sleep 1
-done
-"""
+def web_loop(scale):
+    """3GPP HTTP page loop: main + embedded objects, reading gap per 1 Mbps."""
+    gap = WEB_PAGE_BYTES * 8.0 / (1e6 * scale)
+    body = ["#!/bin/sh", "while true; do",
+            "  wget -q -O /dev/null http://192.168.2.1/web_main.bin"]
+    for i in range(WEB_EMB_COUNT):
+        body.append("  wget -q -O /dev/null http://192.168.2.1/web_emb.bin")
+    body.append(f"  sleep {gap:.3f}")
+    body += ["done", ""]
+    return "\n".join(body)
+
+
+# Kept for backwards compatibility with older callers.
+WEB_LOOP = web_loop(0.03)
 
 
 def upload_text(text, remote):
@@ -253,53 +282,67 @@ def ensure_ow1_policy():
     cmd = ("ip rule add from 192.168.2.150 lookup 200 pref 200 2>/dev/null || true; "
            "ip rule add from 192.168.2.154 lookup 204 pref 204 2>/dev/null || true; "
            "ip rule add from 192.168.2.157 lookup 207 pref 207 2>/dev/null || true; "
-           "ip route add 192.168.2.0/24 dev phy0.0-sta0 src 192.168.2.150 table 200 2>/dev/null || true; "
-           "ip route add 192.168.2.0/24 dev phy0.0-sta4 src 192.168.2.154 table 204 2>/dev/null || true; "
-           "ip route add 192.168.2.0/24 dev phy0.0-sta7 src 192.168.2.157 table 207 2>/dev/null || true; "
+           "ip route add 192.168.2.0/24 dev phy0.1-sta0 src 192.168.2.150 table 200 2>/dev/null || true; "
+           "ip route add 192.168.2.0/24 dev phy0.1-sta1 src 192.168.2.154 table 204 2>/dev/null || true; "
+           "ip route add 192.168.2.0/24 dev phy0.1-sta2 src 192.168.2.157 table 207 2>/dev/null || true; "
            "ip rule")
     return ow1_run(cmd)
 
 
 def start(scale, flow_seconds=1800):
-    laptop_ip = get_laptop_ip()
-    ensure_laptop_sta()
     print("OW1 policy:\n" + ensure_ow1_policy(), flush=True)
-    start_laptop_sta(laptop_ip, flow_seconds)
-    upload_text(build_dl(scale, flow_seconds, laptop_ip),
-                "ow4:/tmp/obss_dl.sh")
-    upload_text(build_ul(scale, flow_seconds), "ow1:/tmp/obss_ul.sh")
-    upload_text(WEB_LOOP, "ow1:/tmp/web_loop.sh")
+    upload_text(build_dl(scale, flow_seconds, "sinks"), "ow4:/tmp/obss_dl_sinks.sh")
+    upload_text(build_ul(scale, flow_seconds, "sinks"), "ow1:/tmp/obss_ul_sinks.sh")
+    upload_text(build_dl(scale, flow_seconds, "flows"), "ow4:/tmp/obss_dl_flows.sh")
+    upload_text(build_ul(scale, flow_seconds, "flows"), "ow1:/tmp/obss_ul_flows.sh")
+    upload_text(web_loop(scale), "ow1:/tmp/web_loop.sh")
 
+    # Phase 1: every sink up on both ends.
     j = Jump()
     try:
-        out4 = j.run("chmod +x /tmp/obss_dl.sh; sh /tmp/obss_dl.sh; "
+        out4 = j.run("chmod +x /tmp/obss_dl_sinks.sh; sh /tmp/obss_dl_sinks.sh; "
+                     "echo sinks_ok", timeout=25)
+    finally:
+        j.close()
+    out1 = ow1_run("chmod +x /tmp/obss_ul_sinks.sh; sh /tmp/obss_ul_sinks.sh; "
+                   "echo sinks_ok", timeout=25)
+    time.sleep(2)
+
+    # Phase 2: all sources.
+    j = Jump()
+    try:
+        out4 = j.run("chmod +x /tmp/obss_dl_flows.sh; sh /tmp/obss_dl_flows.sh; "
                      "sleep 1; ps w | grep -E 'udp_rate|tcp_rate' | "
                      "grep -v grep", timeout=30)
     finally:
         j.close()
-    out1 = ow1_run("chmod +x /tmp/obss_ul.sh /tmp/web_loop.sh; "
-                   "sh /tmp/obss_ul.sh; sleep 1; "
+    out1 = ow1_run("chmod +x /tmp/obss_ul_flows.sh /tmp/web_loop.sh; "
+                   "sh /tmp/obss_ul_flows.sh; sleep 1; "
                    "ps w | grep -E 'udp_rate|tcp_rate|web_loop' | "
                    "grep -v grep", timeout=30)
+    print("sinks:", out4.strip()[:60], "/", out1.strip()[:60])
     print("OW4 flows:\n" + out4)
     print("OW1 flows:\n" + out1)
     print(f"scale={scale} offered={BASE_MBPS * scale:.5f} Mbps")
 
 
 def stop():
-    stop_laptop_sta()
     j = Jump()
     try:
-        out4 = j.run("killall -9 udp_rate tcp_rate 2>/dev/null; sleep 1; "
-                     "ps w | grep -E 'udp_rate|tcp_rate' | grep -v grep | "
-                     "wc -l", timeout=20)
+        out4 = j.run("killall udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+                     "sleep 2; "
+                     "killall -9 udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+                     "sleep 1; ps w | grep -E 'udp_rate|tcp_rate|sink' | "
+                     "grep -v grep | wc -l", timeout=25)
     finally:
         j.close()
-    out1 = ow1_run("killall -9 udp_rate tcp_rate 2>/dev/null; "
-                   "[ -f /tmp/web_loop.pid ] && kill $(cat /tmp/web_loop.pid) "
-                   "2>/dev/null; killall wget 2>/dev/null; sleep 1; "
-                   "ps w | grep -E 'udp_rate|tcp_rate|web_loop' | "
-                   "grep -v grep | wc -l", timeout=20)
+    out1 = ow1_run("killall udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+                   "[ -f /tmp/web_loop.pid ] && kill $(cat /tmp/web_loop.pid) 2>/dev/null; "
+                   "killall wget 2>/dev/null; sleep 2; "
+                   "killall -9 udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+                   "killall -9 wget 2>/dev/null; sleep 1; "
+                   "ps w | grep -E 'udp_rate|tcp_rate|sink|web_loop' | "
+                   "grep -v grep | wc -l", timeout=25)
     print("OW4 remaining:", out4.strip() or "0")
     print("OW1 remaining:", out1.strip() or "0")
 
@@ -313,10 +356,10 @@ def cca():
         c.connect(host, username="root", key_filename=KEY, timeout=6,
                   banner_timeout=6, auth_timeout=6, allow_agent=False,
                   look_for_keys=False)
-        cmd = (f"a=$(iw dev {iface} survey dump | grep -A6 '2462 MHz' | "
+        cmd = (f"a=$(iw dev {iface} survey dump | grep -A6 '5180 MHz' | "
                "awk '/channel active time/{x=$4} /channel busy time/{y=$4} "
                "END{print x,y}'); sleep 3; "
-               f"b=$(iw dev {iface} survey dump | grep -A6 '2462 MHz' | "
+               f"b=$(iw dev {iface} survey dump | grep -A6 '5180 MHz' | "
                "awk '/channel active time/{x=$4} /channel busy time/{y=$4} "
                "END{print x,y}'); echo $a $b")
         i, o, e = c.exec_command(cmd, timeout=15)
@@ -334,15 +377,22 @@ def status():
     j = Jump()
     try:
         out4 = j.run("for f in /tmp/dl6001.log /tmp/dl6002.log "
-                     "/tmp/dl6003.log /tmp/dl6004.log /tmp/dl6203.log; do "
-                     "echo -n \"$f \"; tail -1 $f 2>/dev/null; done", timeout=20)
+                     "/tmp/dl6004.log /tmp/dl6005.log /tmp/dl6203.log; do "
+                     "echo -n \"$f \"; tail -1 $f 2>/dev/null; done; "
+                     "for f in /tmp/sink6101.log /tmp/sink6102.log "
+                     "/tmp/sink6104.log /tmp/sink6105.log /tmp/sink6201.log "
+                     "/tmp/sink6202.log; do echo -n \"$f \"; tail -1 $f "
+                     "2>/dev/null; done", timeout=20)
     finally:
         j.close()
     out1 = ow1_run("for f in /tmp/ul6101.log /tmp/ul6102.log "
-                   "/tmp/ul6103.log /tmp/ul6104.log /tmp/ul6201.log "
+                   "/tmp/ul6104.log /tmp/ul6105.log /tmp/ul6201.log "
                    "/tmp/ul6202.log; do echo -n \"$f \"; tail -1 $f "
-                   "2>/dev/null; done; echo -n 'web '; wc -c < "
-                   "/tmp/web.log 2>/dev/null", timeout=20)
+                   "2>/dev/null; done; "
+                   "for f in /tmp/sink6001.log /tmp/sink6002.log "
+                   "/tmp/sink6004.log /tmp/sink6005.log /tmp/sink6203.log; do "
+                   "echo -n \"$f \"; tail -1 $f 2>/dev/null; done; "
+                   "echo -n 'web '; wc -c < /tmp/web.log 2>/dev/null", timeout=20)
     print("OW4:\n" + out4)
     print("OW1:\n" + out1)
     print(cca())

@@ -147,14 +147,21 @@ aarch64-openwrt-linux-musl-gcc -O2 -static -o rtc_fb_agent fleet/rtc_fb_agent.c
 
 ### 4.3 OBSS 工具
 
-`fleet/obss_tools.c` + `fleet/build_obss_tools.sh` 生成 aarch64 的 `udp_rate/tcp_rate/tcp_sink`：
+`fleet/obss_tools.c` + `fleet/build_obss_tools.sh` 生成 aarch64 的
+`udp_rate/tcp_rate/tcp_sink/udp_sink`（2026-12-08 起与仿真生成器/AC/收端对齐，
+见 [EXP-2026-12-08-OBSS-SIM-ALIGN.md](experiments/EXP-2026-12-08-OBSS-SIM-ALIGN.md)）：
 
 ```sh
-wsl -d Ubuntu -- bash "/mnt/d/Desktop/RTC over Wi-Fi/fleet/build_obss_tools.sh"
+GCC=<aarch64-openwrt-linux-musl-gcc> fleet/build_obss_tools.sh /tmp
 ```
 
-- 输出复制到 `backups/`（Git 忽略），再部署到 OW1/OW4 `/tmp`。
+- `udp_rate -M weibull|lev|cbr`：视频类 Weibull 帧长（scale=6950×rate/2M、shape 0.8099）、
+  游戏类 LEV 间隔/包长、bulk 定速 1448 B；`-T` 同时设 IP_TOS 与 SO_PRIORITY(=tos>>5)
+  对齐仿真 AC（游戏 0xc0→VO、视频 0xb8→VI、其余 0x70→BE）。
 - `udp_rate -n N` 表示每周期 N 包，总速率不变；不要把它实现成“N 倍速率”。
+- `udp_sink` 为收端计数（含 IP_RECVTOS 直方图）；`obss_flows.py` 两阶段启动
+  （先收端后发端）+ 逐源 ARP 预热。
+- 输出复制到 `backups/`（Git 忽略），再部署到 OW1/OW4 `/tmp`。
 - OW1 启动前必须恢复 [ow1_obss_policy.sh](../fleet/ow1_obss_policy.sh) 的源地址策略路由。
 - OW3 主链路需要 [ow3_main_rate.sh](../fleet/ow3_main_rate.sh)（EHT MCS9）和 [ow3_edca.sh](../fleet/ow3_edca.sh) apply `lan2`。
 

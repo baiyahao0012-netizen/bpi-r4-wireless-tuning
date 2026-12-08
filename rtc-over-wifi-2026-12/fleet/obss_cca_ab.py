@@ -102,32 +102,58 @@ def sample(j):
 def start_obss():
     sys.path.insert(0, HERE)
     import obss_flows as O
-    dl = O.build_dl(0.03, FLOW_SECONDS, "192.168.2.126")
-    ul = O.build_ul(0.03, FLOW_SECONDS)
-    for name, text in (("obss_dl.sh", dl), ("obss_ul.sh", ul),
-                       ("web_loop.sh", O.WEB_LOOP)):
+    fs = FLOW_SECONDS
+    scripts = {
+        "obss_dl_sinks.sh": O.build_dl(0.03, fs, "sinks"),
+        "obss_ul_sinks.sh": O.build_ul(0.03, fs, "sinks"),
+        "obss_dl_flows.sh": O.build_dl(0.03, fs, "flows"),
+        "obss_ul_flows.sh": O.build_ul(0.03, fs, "flows"),
+        "web_loop.sh": O.web_loop(0.03),
+    }
+    for name, text in scripts.items():
         subprocess.run(["ssh", "-o", "StrictHostKeyChecking=no", "-i", KEY,
                         f"root@{OW1}", f"cat > /www/{name}"],
                        input=text, text=True, timeout=20)
     subprocess.run(["ssh", "-o", "StrictHostKeyChecking=no", "-i", KEY,
-                    f"root@{OW1}", "cp /www/obss_ul.sh /tmp/; "
-                    "cp /www/web_loop.sh /tmp/; chmod +x /tmp/obss_ul.sh "
-                    "/tmp/web_loop.sh"], check=True, timeout=20)
+                    f"root@{OW1}",
+                    "cd /www && cp obss_ul_sinks.sh obss_ul_flows.sh "
+                    "web_loop.sh /tmp/ && chmod +x /tmp/obss_ul_sinks.sh "
+                    "/tmp/obss_ul_flows.sh /tmp/web_loop.sh"],
+                   check=True, timeout=20)
+
+    # Phase 1: sinks on both ends (sim installs PacketSinks first).
     j = jump()
     try:
-        j.run("wget -T 8 -q -O /tmp/obss_dl.sh "
-              "http://192.168.2.150/obss_dl.sh && chmod +x /tmp/obss_dl.sh "
-              "&& sh /tmp/obss_dl.sh", timeout=40)
+        j.run("cd /tmp && wget -T 8 -q -O obss_dl_sinks.sh "
+              "http://192.168.2.150/obss_dl_sinks.sh && "
+              "chmod +x obss_dl_sinks.sh && sh obss_dl_sinks.sh", timeout=40)
     finally:
         j.close()
-    ssh(OW1, "sh /tmp/obss_ul.sh", timeout=30)
+    ssh(OW1, "sh /tmp/obss_ul_sinks.sh", timeout=30)
+    time.sleep(2)
+
+    # Phase 2: sources.
+    j = jump()
+    try:
+        j.run("cd /tmp && wget -T 8 -q -O obss_dl_flows.sh "
+              "http://192.168.2.150/obss_dl_flows.sh && "
+              "chmod +x obss_dl_flows.sh && sh obss_dl_flows.sh", timeout=40)
+    finally:
+        j.close()
+    ssh(OW1, "sh /tmp/obss_ul_flows.sh", timeout=30)
 
 
 def stop_obss():
-    ssh(OW1, "killall -9 udp_rate tcp_rate 2>/dev/null; killall wget 2>/dev/null; true", timeout=20)
+    ssh(OW1, "killall udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+             "killall wget 2>/dev/null; sleep 2; "
+             "killall -9 udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+             "true", timeout=25)
     j = jump()
     try:
-        j.run("killall -9 udp_rate tcp_rate 2>/dev/null", timeout=20)
+        j.run("killall udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null; "
+              "sleep 2; "
+              "killall -9 udp_rate tcp_rate udp_sink tcp_sink 2>/dev/null",
+              timeout=25)
     finally:
         j.close()
 
