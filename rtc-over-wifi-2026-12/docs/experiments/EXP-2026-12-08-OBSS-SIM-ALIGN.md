@@ -341,3 +341,38 @@ tracepoint**（tag/dropped/ts_real，只缺 ampdu/amsdu 审计字段，agent 解
   192.168.240.20 加入直连，或测试期关 TUN**。
 - **待办**：用对齐后的传统臂重跑 0.15× 正式对比；从 GitHub 拉最新
   `ns3-agent` dev_l2 与旧版 diff（仓库私有，需用户提供 token 或 zip）。
+
+## 13. 数据路径核查（2026-12-08 深夜）——两处问题
+
+**要求路线**：笔记本—有线—OW3—无线(ch36)—OW2—有线—OW1—有线—Orin。
+
+### 13.1 偏差：OW1 不在当前主链路数据路径上
+
+逐跳计数实测（传统 RTC-over-UDP 10 s / L2 10 s 两组一致）：
+OW3 lan2 rx≈9.0 MB → OW3 sta0 tx≈9.0 MB（空口 ✓）→ OW2 sta1 rx≈9.0 MB →
+OW2 lan2 tx≈9.0 MB → **Orin eno1 rx≈8.9 MB ✓，而 OW1 全部端口合计 <5 KB**；
+OW1 自身 ping .12/.20 的全部流量也只从 **lan2** 出（4952 B 增量，其余口为 0）。
+结论：当前接线是"共享交换机段"（OW2 lan2 与 Orin 经交换机直通），**并非文档
+T2 的点对点 OW2↔OW1↔Orin**（12-07 后为 OW4 实验动过线未复原）。
+影响：无线段完整、四类指标（CCA/retry/主链路吞吐）口径不受影响；但 OW1 环节
+缺失，需要在 OW1 上做的观察/整形不会有流量经过。**修复=按上图重新接线**。
+
+### 13.2 污染源（已排除）：Orin 遗留 l2echo.py 回显进程
+
+Orin 上自 **12月3日** 起常驻 `python3 l2echo.py --iface eno1 --quiet`
+（`/tmp/l2echo.py`，md5 7a3165bb…，把每个 0x88B5 帧原样回发为 0x88B6）。
+L2 组每发 9 MB 上行就多出 ~8 MB 隐藏下行（OW2→OW3 空口 2×），tcpdump 证实
+回发帧 source=Orin MAC、ethertype 0x88b6、1450B、与上行 1:1。传统 UDP/IP 臂
+不受影响（只回显 0x88b5）。
+- **已停止**。停止后干净复测：下行回向仅 31 KB（answers/ACK），网关解码正常。
+- **修正此前结论**：EXP-2026-12-08-FLOOD-ECHO 及多份文档中的"4addr 回声
+  （AP→STA tx≈上行帧数、空口 2×）"实为本进程所致，非 WDS 缺陷；所有 **L2 臂**
+  历史数据（§6–§11、OBSS003-FULL、M-矩阵 L2 两组）都含此额外空口负载，
+  L2 相关对比结论需在新环境下复测；A/B vflood（0x88b5）当时亦被回显，
+  CCA 读数偏高（主链路吞吐口径不变）。
+- 恢复命令（如需）：`setsid python3 /tmp/l2echo.py --iface eno1 --quiet &`
+
+### 13.3 已验证正确
+
+笔记本→OW3 有线、OW3→OW2 无线段双向计数一致、Orin 端到端字节对账、answers/ACK
+回程；OW3 DNAT（绕 Clash）工作正常；guard 与 OBSS 隔离无异常。
