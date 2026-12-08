@@ -163,3 +163,10 @@
   详见 [EXP-2026-12-08-MSDU-AUDIT-QUEUE.md](experiments/EXP-2026-12-08-MSDU-AUDIT-QUEUE.md)。
 - **应用 ACK 移除（2026-12-08 晚）**：客户端默认不发 `0x88B8`（`--app-ack` 可开），
   网关不解析不计数——文本可靠性完全由 AP MAC 事件裁决，与仿真一致。
+- **视频 deadline 基准对齐（2026-12-08 深夜）**：改用发送端 `t_send_ns`（≈仿真 encodeTime）
+  +100 ms 计算 deadline（跨机墙钟偏差 <2 s 时生效，否则回退首片到达）；短测（合成视频、
+  FEC 10+0、250 帧）`encode_base=250/arrival_base=0`、零过期零重复。
+- **事件通道按仿真简化**：agent 默认 v1 44 B（无 seq/agent_id、无心跳），网关 watchdog
+  默认 0；两个架构盲区（下行 MAC 送达但客户端未收到、上行发出但网关未收到）只加统计：
+  客户端 `stats.answers_rx/questions_sent_qids`、网关 ledger `question` 事件、
+  `fleet/blind_metrics.py` 对比输出，不参与可靠性决策。

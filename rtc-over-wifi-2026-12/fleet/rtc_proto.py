@@ -180,6 +180,7 @@ def parse(raw):
     if ftype == T_VIDEO and tclass == 0 and len(body) >= VI.size:
         idx, pts, fi, ft, plen = VI.unpack(body[:VI.size])
         return {"type": "video", "tag": tag, "frame_idx": idx, "pts_us": pts,
+                "t_send": t_send,
                 "frag_idx": fi, "frag_total": ft,
                 "payload": body[VI.size:VI.size + plen]}
     if (ftype == T_FEC and tclass == 0 and etype == ETH_VIDEO
@@ -192,6 +193,7 @@ def parse(raw):
         payload = body[FECH.size + 2 * dc:FECH.size + 2 * dc + plen]
         return {"type": "fec", "tag": tag, "frame_idx": idx,
                 "group_idx": group, "start_idx": start_idx,
+                "t_send": t_send,
                 "data_lens": lens, "payload": payload}
     if ftype == T_QUESTION and tclass == 0x40000000 and len(body) >= QH.size:
         qid, stream_id, idx, pts, t0, tlen = QH.unpack(body[:QH.size])

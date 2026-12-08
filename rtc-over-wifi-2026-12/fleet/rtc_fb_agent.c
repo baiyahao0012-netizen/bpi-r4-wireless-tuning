@@ -253,7 +253,11 @@ int main(int argc, char **argv)
     int role = ROLE_UNKNOWN;
     unsigned int ifindex = 0;
     unsigned int agent_id_arg = 0;
-    int heartbeat_ms = 500;
+    /* Simulation-equivalent default: plain v1 44-byte events on a wired,
+     * lossless event path -- no seq/agent_id trailer, no heartbeat.  Enable
+     * the v2 extras explicitly with --v2 / --heartbeat-ms N when needed. */
+    int heartbeat_ms = 0;
+    int emit_v2 = 0;
     int sock;
     int has2 = 0;
     FILE *fp;
@@ -277,6 +281,8 @@ int main(int argc, char **argv)
             iface = argv[++i];
         } else if (!strcmp(argv[i], "--heartbeat-ms") && i + 1 < argc) {
             heartbeat_ms = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--v2")) {
+            emit_v2 = 1;
         } else if (!strcmp(argv[i], "--id") && i + 1 < argc) {
             agent_id_arg = (unsigned int)strtoul(argv[++i], NULL, 0);
         } else if (!strcmp(argv[i], "--verbose")) {
@@ -287,7 +293,7 @@ int main(int argc, char **argv)
                     "[--role ow3|ow1_5g|ow2_ap] [--iface ifname] "
                     "[--filter1 all|video|q|ans|ctrl] "
                     "[--filter2 all|video|q|ans|ctrl] "
-                    "[--heartbeat-ms N] [--id N] [--verbose]\n", argv[0]);
+                    "[--heartbeat-ms N] [--id N] [--v2] [--verbose]\n", argv[0]);
             return 2;
         }
     }
@@ -401,9 +407,11 @@ int main(int argc, char **argv)
         }
 
         memset(&ev, 0, sizeof(ev));
+        uint16_t ev_len = emit_v2 ? (uint16_t)sizeof(ev)
+                                  : (uint16_t)44;  /* v1: no seq/agent_id */
         ev.magic = MAGIC;
         ev.ver = 2;
-        ev.len = sizeof(ev);
+        ev.len = ev_len;
         ev.t_mono_ns = ts;
         ev.t_real_ns = ts_real;
         ev.tag = (uint32_t)tag;
@@ -457,11 +465,11 @@ int main(int argc, char **argv)
                 send2 = send2 && (dir == 1);
             }
 
-            if (send1 && sendto(sock, &ev, sizeof(ev), 0,
+            if (send1 && sendto(sock, &ev, ev_len, 0,
                                 (struct sockaddr *)&sa, sizeof(sa)) < 0 &&
                 verbose)
                 perror("sendto");
-            if (send2 && sendto(sock, &ev, sizeof(ev), 0,
+            if (send2 && sendto(sock, &ev, ev_len, 0,
                                 (struct sockaddr *)&sa2, sizeof(sa2)) < 0 &&
                 verbose)
                 perror("sendto2");

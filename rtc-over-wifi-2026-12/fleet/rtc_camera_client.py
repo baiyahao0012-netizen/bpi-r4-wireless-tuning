@@ -183,6 +183,7 @@ class CameraClient:
         self.qsender = ReliableSender(require_e2e=True, send_timeout=0.300,
                                       e2e_timeout=2.000, depth=64, max_retries=8)
         self.qframes = {}
+        self.qids_sent = []
         self.events = queue.Queue()
         # Clock skew between the agent host and the laptop makes t_real-based
         # staleness unreliable; seq dedup is the primary guard.
@@ -640,6 +641,7 @@ class CameraClient:
         t0 = time.perf_counter_ns()
         frame = P.question(self.dst, self.src, tag, qid, idx, 0, t0, text)
         self.qframes[tag] = frame
+        self.qids_sent.append(qid)
         self.qsender.send(tag, 1, frame)
         sendp(Ether(frame), iface=self.iface, verbose=False)
         meta = meta or {}
@@ -912,12 +914,18 @@ class CameraClient:
             "stats": self.stats,
             "timeline": self.timeline,
         }
+        # blind-spot statistics: every (qid, seq) actually received and
+        # every question qid sent (compared offline against gateway ledger)
+        self.stats["answers_rx"] = [[q, sorted(v)]
+                                    for q, v in sorted(self.recv.items())]
+        self.stats["questions_sent_qids"] = list(self.qids_sent)
         if self.args.output:
             with open(self.args.output, "w", encoding="utf-8") as fh:
                 json.dump(out, fh, ensure_ascii=False, indent=2)
             print(f"[out] {self.args.output}", flush=True)
         print("stats:", {k: v for k, v in self.stats.items()
-                          if k not in ("ttft", "itl", "answers_final")},
+                          if k not in ("ttft", "itl", "answers_final",
+                                       "answers_rx")},
               flush=True)
         if self.stats["ttft"]:
             print(f"TTFT p50={statistics.median(self.stats['ttft']):.1f}ms "

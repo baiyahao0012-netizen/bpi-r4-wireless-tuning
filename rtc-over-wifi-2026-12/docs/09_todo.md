@@ -42,8 +42,12 @@
   `--text-watchdog-ms` 仅作事件通道兜底（0=纯仿真）；`--text-app-reliable` 可回旧口径。
 - **2026-12-08 晚已完成**：视频绝对 deadline（含 `video_late_dropped` 口径）；应用 ACK 默认移除；
   队列模型对齐（`rtc_txq_max_pkts=500` tail drop、agent `acked=0→dropped=1` 归一化）；
-  A-MSDU/A-MPDU 审计（无聚合、1:1 闭合；ACK 过滤缺陷已修）。见
+  A-MSDU/A-MPDU 审计（无聚合、1:1 闭合；ACK 过滤缺陷已修）；视频 deadline 改用发送端
+  `t_send`（编码）基准（250/250 验证）；agent 默认 v1 无心跳、watchdog=0（仿真口径）；
+  盲区统计字段（`blind_metrics.py`，正式测试观察）。见
   [experiments/EXP-2026-12-08-MSDU-AUDIT-QUEUE.md](experiments/EXP-2026-12-08-MSDU-AUDIT-QUEUE.md)。
+- 待做：真实笔记本客户端 E2E（含 FEC 10+0 与 FEC 开启对照、盲区统计观察、视频 A-MSDU 复核、
+  NTP 亚毫秒时钟）。
 - 待做：真实笔记本客户端 30–60 s 正常/强制丢首图测试；文本「丢弃反馈前不重发」半边
   也需真实客户端 + 应用 ACK 的 E2E；再评估 100→150 ms 敏感性（仅研究，不混主结果）。
 

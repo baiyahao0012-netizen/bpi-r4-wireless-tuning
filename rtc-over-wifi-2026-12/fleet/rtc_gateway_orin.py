@@ -63,6 +63,8 @@ class Gateway:
                       "video_fec_pkts": 0, "video_fec_recovered": 0, "video_decode_errors": 0,
                       "video_ack_rounds": 0, "video_dup_frags": 0,
                       "video_expired": 0, "video_late_dropped": 0,
+                      "video_deadline_encode_base": 0,
+                      "video_deadline_arrival_base": 0,
                       "video_ack_req_served": 0, "video_ack_req_missed": 0,
                       "video_ack_dropped": 0,
                       "fb_dropped": 0, "fb_heartbeats": 0,
@@ -151,10 +153,10 @@ class Gateway:
             st = self.frames.get(idx)
             if st is None:
                 now_m = time.monotonic()
+                dl = self._video_deadline_from_send(p.get("t_send"), now_m)
                 st = {"total": p["frag_total"], "parts": {}, "pts": p["pts_us"],
                       "first": time.time(), "first_mono": now_m,
-                      "deadline_mono": now_m +
-                      self.args.video_deadline_ms / 1000.0,
+                      "deadline_mono": dl,
                       "ack_rounds": 0, "ack_timer": None, "acked": False,
                       "last_ack": 0.0, "fec": {}}
                 self.frames[idx] = st
@@ -232,10 +234,10 @@ class Gateway:
             st = self.frames.get(idx)
             if st is None:
                 now_m = time.monotonic()
+                dl = self._video_deadline_from_send(p.get("t_send"), now_m)
                 st = {"total": 0, "parts": {}, "pts": 0,
                       "first": time.time(), "first_mono": now_m,
-                      "deadline_mono": now_m +
-                      self.args.video_deadline_ms / 1000.0,
+                      "deadline_mono": dl,
                       "ack_rounds": 0, "ack_timer": None, "acked": False,
                       "last_ack": 0.0, "fec": {}}
                 self.frames[idx] = st
@@ -385,6 +387,26 @@ class Gateway:
         except Exception as exc:
             print("send frame ack error:", exc, flush=True)
 
+    def _video_deadline_from_send(self, t_send_ns, now_mono):
+        """Simulation-equivalent deadline: frame send(encode) time + DDL.
+
+        Uses the sender's RTCP t_send_ns when the host clocks are synced
+        (offset within 2 s); otherwise falls back to first-arrival + DDL.
+        """
+        ddl = self.args.video_deadline_ms / 1000.0
+        try:
+            t_send = int(t_send_ns or 0)
+        except (TypeError, ValueError):
+            t_send = 0
+        if t_send > 0:
+            skew_ns = time.time_ns() - t_send
+            if abs(skew_ns) < 2_000_000_000:
+                self.stats["video_deadline_encode_base"] += 1
+                return now_mono + (t_send + int(ddl * 1e9) -
+                                   time.time_ns()) / 1e9
+        self.stats["video_deadline_arrival_base"] += 1
+        return now_mono + ddl
+
     def _video_deadline_reached(self, st):
         """Absolute per-frame deadline: t_first + video_deadline_ms."""
         dl = st.get("deadline_mono")
@@ -500,6 +522,8 @@ class Gateway:
                 return
             self.qstate[qid] = "inflight"
             self.stats["questions"] += 1
+        self._log({"event": "question", "qid": qid,
+                   "frame_idx": p["frame_idx"]})
         threading.Thread(target=self._handle_question,
                          args=(qid, p["frame_idx"], p["text"]),
                          daemon=True).start()
@@ -798,8 +822,8 @@ def main():
     ap.add_argument("--text-app-reliable", dest="text_mac_reliable",
                     action="store_false",
                     help="旧口径：应用 ACK(0x88B8)+RTO 为最终裁决，MAC 事件只做快路径")
-    ap.add_argument("--text-watchdog-ms", type=float, default=2000.0,
-                    help="mac 口径下事件通道失效的兜底重发间隔（0=关闭，纯仿真语义）")
+    ap.add_argument("--text-watchdog-ms", type=float, default=0.0,
+                    help="mac 口径下事件通道失效的兜底重发间隔（默认 0=纯仿真语义）")
     ap.add_argument("--video-ack-drop-first", type=int, default=0,
                     help="test-only: drop the first K scheduled video "
                          "bitmaps per frame to exercise the client PTO")

@@ -52,3 +52,36 @@ fb_heartbeats=51
   当前 4addr 下行未观察到聚合，文本「事件唯一裁决」成立。
 - 视频域 A-MSDU 聚合待真实笔记本客户端 E2E 时用同一探针复核（无需再改内核）。
 - 探针（ampdu/amsdu 字段）常驻 trace，开销静态分支；`rtc_txq_max_pkts` 可 0 关闭。
+
+## 5. 视频 deadline 基准对齐 + FEC 10+0 短测（2026-12-08 深夜）
+
+- **deadline 基准改为仿真口径**：网关用 RTCP 头里的发送端 `t_send_ns`（≈仿真 encodeTime）
+  计算 `deadline = t_send + 100 ms`；仅当本机与发送端墙钟偏差 < 2 s 时采用，否则回退
+  “首片到达 + 100 ms”。`video_deadline_encode_base / arrival_base` 两个计数器分别统计。
+- **时钟同步**：OW2/OW3/Orin 同秒对齐（±1 s 内；正式测试建议 NTP/chrony 到亚毫秒）。
+- **短测**（合成视频流 `fleet/vflood.c`，0x88B5，25 fps × 28 分片 × 1400 B，**FEC 10+0（无校验包）**，10 s）：
+
+```
+vflood: 250 frames / 7000 frags
+video_frames=250, video_frags=7000, video_expired=0, video_late_dropped=0
+video_deadline_encode_base=250, video_deadline_arrival_base=0
+video_fec_pkts=0, video_dup_frags=0
+latency_ms (首片→完成): 32.5 / 19.2 / 65.4 ... 全部 < 100 ms
+video_decode_errors=250（合成负载非真实 H.264，仅影响解码口径；重组/时延不受影响）
+```
+
+- 结论：编码时刻基准在实物可实现且与仿真同口径（250/250 用 encode 基准、零超期）；
+  10+0（无 FEC）下短测通过；正式实验用真实客户端复核解码率与 FEC 对照。
+
+## 6. 事件通道按仿真简化 + 两个架构盲区的统计字段
+
+- agent 默认改为 **v1 44 B 事件（无 seq/agent_id）、不发心跳**（`--v2`/`--heartbeat-ms`
+  可恢复）；网关 `--text-watchdog-ms` 默认 **0**（纯仿真语义）。
+- 盲区只统计、不参与可靠性决策：
+  - 下行（MAC 说送达但端到端没到）：客户端 JSON 新增 `stats.answers_rx`（实际收到的
+    (qid,seq) 全集），与网关 ledger 的 `ap_mac acked=1` 集合对比；
+  - 上行（发出但网关没收到）：客户端 JSON 新增 `stats.questions_sent_qids`，网关 ledger
+    新增 `{"event":"question"}` 记录，两者对比。
+  - 工具：`fleet/blind_metrics.py <client.json> <gateway_ledger.jsonl>`，输出
+    `blind_downlink_mac_acked_not_recv` / `blind_uplink_sent_not_recv` 等字段。
+    当前无真实客户端数据；正式测试时观察是否为 0。
