@@ -105,11 +105,11 @@ def ensure_laptop_sta():
         out = subprocess.check_output(
             ["netsh", "wlan", "show", "interfaces"],
             stderr=subprocess.STDOUT, timeout=10).decode("gbk", "replace")
-        if "OBSS-LOAD" in out:
+        if "OBSS-LOAD5" in out:
             return
-        print("connecting WLAN 3 to OBSS-LOAD ...", flush=True)
-        subprocess.run(["netsh", "wlan", "connect", "name=OBSS-LOAD",
-                        "ssid=OBSS-LOAD", f"interface={LAPTOP_IFACE}"],
+        print("connecting WLAN 3 to OBSS-LOAD5 ...", flush=True)
+        subprocess.run(["netsh", "wlan", "connect", "name=OBSS-LOAD5",
+                        "ssid=OBSS-LOAD5", f"interface={LAPTOP_IFACE}"],
                        timeout=20)
         time.sleep(6)
     except Exception as exc:
