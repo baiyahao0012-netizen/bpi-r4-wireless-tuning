@@ -103,9 +103,12 @@ def _frame(dst, src, etype, ftype, tag, t_send_ns, body):
             RTCP.pack(MAGIC, VER, ftype, tag, t_send_ns) + body)
 
 
-def video_frag(dst, src, tag, frame_idx, pts_us, frag_idx, frag_total, payload):
+def video_frag(dst, src, tag, frame_idx, pts_us, frag_idx, frag_total, payload,
+               t_send_ns=0):
+    """Video fragment.  t_send_ns = frame encode wall time (ns since epoch);
+    the gateway derives the simulation deadline t_encode + DDL from it."""
     body = VI.pack(frame_idx, pts_us, frag_idx, frag_total, len(payload)) + payload
-    return _frame(dst, src, ETH_VIDEO, T_VIDEO, tag, 0, body)
+    return _frame(dst, src, ETH_VIDEO, T_VIDEO, tag, t_send_ns, body)
 
 
 def fec_packet(dst, src, tag, frame_idx, group_idx, start_idx,

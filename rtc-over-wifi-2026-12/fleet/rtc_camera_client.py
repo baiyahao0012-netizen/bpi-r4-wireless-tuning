@@ -482,7 +482,8 @@ class CameraClient:
                 continue
             tag = P.video_tag(idx, fi)
             frames.append(Ether(P.video_frag(
-                self.dst, self.src, tag, idx, pts_us, fi, total, parts[fi])))
+                self.dst, self.src, tag, idx, pts_us, fi, total, parts[fi],
+                st.get("t_send_ns", 0))))
         if frames:
             sendp(frames, iface=self.iface, verbose=False)
             self.stats["video_retx_frags"] += len(frames)
@@ -518,6 +519,7 @@ class CameraClient:
                  for i in range(total)]
         st = {"total": total, "parts": parts, "sent_ns": time.monotonic_ns(),
               "rounds": 0, "acked": False, "len": len(au),
+              "t_send_ns": time.time_ns(),
               "pts_us": int((self.enc_pts - 1) * 1e6 / max(1.0, self.fps)),
               "last_bitmap_ns": None, "pto_rounds": 0, "pto_timer": None,
               "last_retx_ns": {}}
@@ -530,7 +532,8 @@ class CameraClient:
         for fi, chunk in enumerate(parts):
             tag = P.video_tag(idx, fi)
             frames.append(Ether(P.video_frag(
-                self.dst, self.src, tag, idx, st["pts_us"], fi, total, chunk)))
+                self.dst, self.src, tag, idx, st["pts_us"], fi, total, chunk,
+                st.get("t_send_ns", 0))))
         fec_frames = []
         if self.args.fixed_fec:
             group_size = min(total, self.args.fixed_fec_group)
@@ -849,7 +852,7 @@ class CameraClient:
             counts[fi] = counts.get(fi, 0) + 1
             send_frame = Ether(P.video_frag(
                 self.dst, self.src, tag, idx, st["pts_us"], fi,
-                st["total"], st["parts"][fi]))
+                st["total"], st["parts"][fi], st.get("t_send_ns", 0)))
         try:
             self.tx.send(send_frame)
             self.stats["video_mac_retx_frags"] += 1

@@ -153,3 +153,37 @@
   Orin `/tmp/trad_{a,b}_ledger.jsonl`（网关事件）。
 - **当前状态**：`rtc_guard` 保持 OFF（传统链路必需）；恢复 L2 实验前先
   `obss_flows.py guard-on`。
+
+## 6. L2（FEC 10+0）+ OBSS 0.3× 两组实测（同日深夜）
+
+- **配置**：`rtc_camera_client.py`（L2/0x88B5，`--fixed-fec --fixed-fec-group 10
+  --fixed-fec-count 0`，guard-on，OW2 反馈 agent + wifi_dscp 开）+ `rtc_gateway_orin.py`
+  （mac_reliable 文本）；dataset_ref 60 s 视频 + 前 12 题；OBSS 0.3×。
+- **修复（本轮发现）**：客户端 `P.video_frag()` 的 RTCP `t_send` 一直写死 0，
+  网关 deadline 全部回退 arrival 基准（`encode_base=0/arrival=1501`）。已给
+  `rtc_proto.video_frag` 增加 `t_send_ns` 参数，客户端以帧 encode 时刻填入
+  （首传/RTX/MAC 重传一致）。修复后重跑基线（B2）；旧基线 B 仅作参考（TTFT 口径不同）。
+- 结果（B2 关 / A 开，各 ~92 s）：
+
+| 指标 | B2：OBSS 关 | A：OBSS 0.3× 开 |
+|---|---:|---:|
+| CCA busy OW3 / OW2 | 30.2% / 40.0% | 75.9% / 80.3% |
+| 背景流量 OW1↑ / OW4↓ | 0 / 0 | 8.45 / 8.48 Mbps |
+| 主链路 offered→delivered | 4.36→4.36 Mbps（100%） | 4.18→2.84 Mbps（**68.0%**） |
+| Retry OW3↑ / OW2↓ | 9.2% / 8.1% | 7.7% / 7.3% |
+| 视频帧帧确认（acked/发送） | 1473/1501 | **47/1501** |
+| FrameAck（网关→客户端） | 1339 | **20** |
+| PTO 请求 / 过期 | 58 / 10 | **2189 / 1500** |
+| 网关完成帧 / 过期帧 | 1473 / 60 | **61 / 1424**（+34 解码错） |
+| 完成回答 / 格式合格 | 12/12 → 12/12 | **3/12（客户端计 12/12 但仅 3 条完整、91/320 chunk）→ 3/12** |
+| **回答正确率** | **11/12** | **1/12** |
+| TTFT p50 | 377 ms | 1254 ms |
+| 解码帧延迟 med / p95 | 14.7 / 22.4 ms | 38.1 / 147.6 ms（仅 61 帧） |
+
+- **解读**：L2 在 0.3× 下帧级崩溃。机制：① 每帧 ~22 分片、FEC 10+0（无冗余），
+  单分片丢失即毁帧；② 重传完全依赖下行 bitmap/FrameAck/PTO 控制面，饱和信道里
+  控制帧大量送不回（PTO 1500 全过期、FrameAck 仅 20），重传机制失效；
+  ③ 文本回答同样因 MAC 事件裁决链路吃紧只完成 3 条。对照：同一 0.3× 下
+  传统 UDP+WS 12/12 完整、8/12 正确——L2 的短板是控制面带宽竞争与零冗余。
+- 数据：`D:\Download\l2_{B,B2,A}_client.json`；Orin `/tmp/l2_{b,b2,a}_ledger.jsonl`。
+- **后续建议**：0.1× 或 10+1 FEC 做对照；OW3 固定 EHT-MCS9 后重测以固定速率口径。
